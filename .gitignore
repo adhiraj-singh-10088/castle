@@ -1,0 +1,85 @@
+# ---- Build output ----
+target/
+build/
+out/
+*.class
+*.jar
+*.war
+*.ear
+
+# ---- Maven ----
+.mvn/
+.mvn/wrapper/maven-wrapper.jar
+dependency-reduced-pom.xml
+pom.xml.tag
+pom.xml.releaseBackup
+pom.xml.versionsBackup
+pom.xml.next
+release.properties
+buildNumber.properties
+
+# ---- Broker runtime state ----
+# castle writes log segments, offset indexes and committed offsets here at runtime.
+# Never commit these: they are generated state and can be large.
+logs/
+log/
+data/
+kafka-logs/
+__consumer_offsets/
+*.log
+*.index
+*.timeindex
+*.txnindex
+*.snapshot
+recovery-point-offset-checkpoint
+replication-offset-checkpoint
+log-start-offset-checkpoint
+
+# ---- Reference Kafka distribution (downloaded, ~122 MB) ----
+kafka_2.13-*/
+kafka-dist/
+reference-kafka/
+
+# ---- Test and coverage output ----
+target/surefire-reports/
+target/failsafe-reports/
+*.hprof
+*.jfr
+hs_err_pid*.log
+replay_pid*.log
+coverage/
+*.exec
+jacoco.exec
+
+# ---- IDE ----
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+*.swp
+*.swo
+*~
+.project
+.classpath
+.settings/
+.factorypath
+
+# ---- OS ----
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---- Secrets and local config ----
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+*.local.properties
+server-local.properties
+
+# ---- Agent scratch ----
+.hermes/
+.history/
