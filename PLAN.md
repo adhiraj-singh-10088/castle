@@ -36,30 +36,40 @@ This plan is built around your actual availability, not a flat "2.5h/day". Every
 
 | Day | Budget | Job |
 |---|---|---|
-| **Tue** | **1h** | **Read.** 45 min reading + 15 min notes in `docs/`. No code. |
-| **Wed** | **1h** | **Read + tiny probe.** 45 min on a schema or source file, then a 15 min poke at the real broker. |
-| **Thu** | **4h** | **Deep build.** The hard thing of the week goes here. Uninterrupted, no context switching. |
-| **Fri** | **2h** | **Build continuation.** The second slice of Thursday's work. |
-| **Sat** | **4h** | **Build + test.** Get it working and prove it works. |
-| **Sun** | **4h** | **Integrate + demo.** End-to-end with the official client, fix what breaks. |
-| **Mon** | **2h** | **Review + doc + buffer.** Write the week's `docs/` file, catch up, hit the checkpoint. |
+| **Tue** | **1h** | **Small read only.** One schema, one doc section, or half an essay — never a chapter. 15 min of it goes to notes. |
+| **Wed** | **1h** | **Small read + probe.** 40 min reading on something narrow, 15 min poking the real broker on 9093. |
+| **Thu** | **4h** | **Read 1–1.5h first, then deep build.** Long-form lives here: a full chapter, a paper section, a spec. The reading feeds the code you write in the same block. |
+| **Fri** | **2h** | **Build continuation.** Second slice of Thursday. 30 min reading max. |
+| **Sat** | **4h** | **Read ~45m, then build + test.** Second long-form slot of the week. |
+| **Sun** | **4h** | **Integrate + demo.** End-to-end with the official client. Usually no new reading. |
+| **Mon** | **2h** | **Review + doc + buffer.** Write the week's `docs/` file, hit the checkpoint. No new reading. |
 
-**18h/week × 10 weeks = 180h.** In the weekly tables below, every day carries its own reading link in the **Learning resources** column — a `—` there means that day is build-only with nothing new to read. The 1-hour days are *reading days by design* — that's the only thing that fits in an hour, and it's also the thing that makes the 4-hour days productive. You learn Tuesday, you build Thursday. Nothing is read twice.
+**18h/week × 10 weeks = 180h.** Every day carries its own link in the **Learning resources** column. The 1-hour days hold only small items — one schema, one doc section, half an essay — because a dense chapter does not fit in an hour and pretending otherwise is how plans fail. The long-form reading sits at the front of the 4-hour blocks on Thursday and Saturday, where it feeds the code being written in the same sitting.
 
 ### Why this ordering works
 
-Reading is fragmented-tolerant: you can do 45 minutes between classes and still absorb a chapter. Debugging is not. So the two low-energy days carry the reading, and the four high-energy days carry code that needs a continuous mental model. Tuesday's notes are what Thursday opens with.
+**Reading density is the constraint, not reading volume.** Dense systems prose — the Kafka paper, ch. 13, ch. 08 — runs about 4–6 pages an hour *with notes*, and slower than that if you stop to test yourself. So the schedule never assumes more than ~40 minutes of reading in a 1-hour day, and gives the long items 1–1.5h at the start of a 4-hour block.
+
+Three consequences, all deliberate:
+
+- **Wednesdays are the weakest slot**, so they carry a *narrow* read plus a probe, not a chapter. Probing the real broker for 15 minutes after reading beats another 20 minutes of prose.
+- **Long readings are split, not crammed.** Kreps' essay runs across Wed and Thu. ch. 13 runs across Tue, Wed and Thu. The split point is always a natural seam — a role section versus a lifecycle section, the first half of a talk versus the second.
+- **Harness time belongs in the build column.** Reading a paper and testing your understanding in a harness is 2–3 hours of *work*, not 30 minutes of reading. That work is scheduled as build, and it's the most valuable hour in the week.
+
+Everything else holds: reading tolerates fragmentation, debugging does not. The low-energy days supply the fragmented kinds of work.
 
 ### When a day collapses
 
-It will. The rule is: **shrink, don't shift.** If Tuesday disappears, do that reading in the first 45 minutes of Thursday and drop Thursday's lowest-priority build item — never push work forward, because the buffer is Monday and Monday is already the review day.
+It will. The rule is: **shrink, don't shift.** If a day disappears, drop that day's lowest-priority item — never push work forward, because Monday is the buffer and it's already the review day.
+
+And if a read runs long — which it will, on ch. 01, ch. 03, ch. 08 and ch. 13 — stop at the seam and finish it on the next day's slot. Do not skip notes to recover time; the notes are what Thursday opens with.
 
 ---
 
 ## Three ground rules
 
 1. **Every study block ends in `docs/`** — a paragraph plus a diagram. Six files total; they become the README's design chapter.
-2. **Predict, then verify.** Write the byte layout on paper before implementing it, then diff against bytes captured from the real broker on **9093**. Every mismatch is the lesson.
+2. **Predict, then verify.** Write the byte layout on paper before implementing it, then diff against bytes captured from the real broker on **9093**. Every mismatch is the lesson. When you test yourself in a harness, that's *build* time, not reading time — budget it in the build column, and expect a dense paper to cost 2–3 hours that way.
 3. **Read source-derived chapters selectively** — "Role & responsibilities" and lifecycle sections, skip the class-by-class file tables. 45 minutes with a question beats 3 hours of scrolling.
 
 ## Environment
@@ -146,13 +156,13 @@ Thesis: *the broker is a dumb append-only log plus a lookup table; all the intel
 
 | Day | Hrs | Job | Work | Done when | Learning resources |
 |---|---|---|---|---|---|
-| Tue 8 | 1 | Read | Kafka paper §2–3 (~8 pages) → `docs/00-mental-model.md` | You can name the broker's 4 jobs from memory | [Kafka paper](https://www.microsoft.com/en-us/research/wp-content/uploads/2017/09/Kafka.pdf) §2–3 |
-| Wed 9 | 1 | Read | Kreps *The Log* + skim ch. 00 → finish the doc | You can explain why a log beats a queue in one paragraph | [Kreps, *The Log*](https://web.archive.org/web/20140317082022/http:/engineering.linkedin.com/distributed-systems/log-what-every-software-engineer-should-know-about-real-time-datas-unifying) + [ch. 00](https://krivaltsevich.com/kafka-internals/00-overview.html) |
-| Thu 10 | 4 | Deep build | Install Kafka 3.9 on 9093 (1h) · produce/consume/dump a segment (1h) · read ch. 02 framing (45m) · frame decoder + hexdump logger (1h15) | `nc 127.0.0.1 9092` connects and you can name every field in the first 20 bytes | [ch. 02 framing](https://krivaltsevich.com/kafka-internals/02-wire-protocol.html) + [protocol `#common-request-and-response-structure`](https://kafka.apache.org/43/design/protocol/#common-request-and-response-structure) |
-| Fri 11 | 2 | Build | Hand-drawn request header v1, then implement it — correlation id, client id, response header v0 | A raw request round-trips with the right correlation id | [protocol `#common-request-and-response-structure`](https://kafka.apache.org/43/design/protocol/#common-request-and-response-structure) |
-| Sat 12 | 4 | Build | ApiVersions v0–2 + the `UNSUPPORTED_VERSION` fallback dance; debug against tcpdump on 9093 | Real client clears ApiVersions and proceeds to Metadata | [protocol `#api-keys`](https://kafka.apache.org/43/design/protocol/#api-keys) + [`NetworkClient.java`](https://github.com/apache/kafka/blob/3.9/clients/src/main/java/org/apache/kafka/clients/NetworkClient.java) |
-| Sun 13 | 4 | Build + demo | Metadata v0–8 with brokers, cluster id, controller, partitions, leader, ISR, auto-create | `AdminClient.listTopics()` and `describeCluster()` succeed | [protocol `#the-messages`](https://kafka.apache.org/43/design/protocol/#the-messages) + [ch. 12](https://krivaltsevich.com/kafka-internals/12-metadata-propagation.html) |
-| Mon 14 | 2 | Review | CreateTopics v0–4 + config map (1h) · write `docs/week1-review.md`, hit the checkpoint (1h) | `kafka-topics.sh --list` shows topics *you* created through its CLI | [topic configs](https://kafka.apache.org/43/configuration/topic-configs/) + [`CreateTopicsRequest.json`](https://github.com/apache/kafka/blob/3.9/clients/src/main/resources/common/message/CreateTopicsRequest.json) |
+| Tue 8 | 1 | Notes | Finish `docs/00-mental-model.md` from the paper notes you already made — the broker's 4 jobs in your own words | A stranger could read the doc and understand what the broker does | [Kafka paper](https://www.microsoft.com/en-us/research/wp-content/uploads/2017/09/Kafka.pdf) §2–3 — already read, just write it up |
+| Wed 9 | 1 | Read + probe | Kreps *The Log* — first half (~40 min), stop at "Logs in distributed systems"; 15 min noting where a queue would break | You can explain why a log beats a queue in one paragraph | [Kreps, *The Log*](https://web.archive.org/web/20140317082022/http:/engineering.linkedin.com/distributed-systems/log-what-every-software-engineer-should-know-about-real-time-datas-unifying) — first half only |
+| Thu 10 | 4 | Read + deep build | Read: Kreps second half (45m) + ch. 02 framing (45m). Build: install Kafka 3.9 on 9093, produce/consume/dump a segment (1h), frame decoder + hexdump logger (1h30) | `nc 127.0.0.1 9092` connects and you can name every field in the first 20 bytes | [Kreps, *The Log*](https://web.archive.org/web/20140317082022/http:/engineering.linkedin.com/distributed-systems/log-what-every-software-engineer-should-know-about-real-time-datas-unifying) (2nd half) + [ch. 02 Wire Protocol](https://krivaltsevich.com/kafka-internals/02-wire-protocol.html) |
+| Fri 11 | 2 | Build | Implement request header v1 (correlation id, client id) + response header v0; 30 min reading first | A raw request round-trips with the right correlation id | [protocol `#common-request-and-response-structure`](https://kafka.apache.org/43/design/protocol/#common-request-and-response-structure) |
+| Sat 12 | 4 | Read + build | Read: `#api-keys` (30m) + `NetworkClient` fallback (15m). Build: ApiVersions v0–2 + the `UNSUPPORTED_VERSION` dance, debug against tcpdump on 9093 | Real client clears ApiVersions and proceeds to Metadata | [protocol `#api-keys`](https://kafka.apache.org/43/design/protocol/#api-keys) + [`NetworkClient.java`](https://github.com/apache/kafka/blob/3.9/clients/src/main/java/org/apache/kafka/clients/NetworkClient.java) |
+| Sun 13 | 4 | Read + build | Read: `#the-messages` Metadata section (30m) + ch. 12 (40m). Build: Metadata v0–8 — brokers, cluster id, controller, partitions, leader, ISR, auto-create | `AdminClient.listTopics()` and `describeCluster()` succeed | [protocol `#the-messages`](https://kafka.apache.org/43/design/protocol/#the-messages) + [ch. 12](https://krivaltsevich.com/kafka-internals/12-metadata-propagation.html) |
+| Mon 14 | 2 | Build + review | CreateTopics v0–4 + config map (1h); write `docs/week1-review.md`, hit the checkpoint, 20m of topic-config reading first | `kafka-topics.sh --list` shows topics *you* created through its CLI | [topic configs](https://kafka.apache.org/43/configuration/topic-configs/) + [`CreateTopicsRequest.json`](https://github.com/apache/kafka/blob/3.9/clients/src/main/resources/common/message/CreateTopicsRequest.json) |
 
 **Checkpoint 1 (14 Dec):** `kafka-topics.sh --list` against castle returns topics you created through *its* CLI.
 
@@ -164,13 +174,13 @@ Thesis: *a binary protocol is only maintainable if every field's read and write 
 
 | Day | Hrs | Job | Work | Done when | Learning resources |
 |---|---|---|---|---|---|
-| Tue 15 | 1 | Read | Message schema README — how `validVersions` drives codegen → notes | You can say what each field in a schema entry means | [message schema README](https://github.com/apache/kafka/blob/trunk/clients/src/main/resources/common/message/README.md) |
-| Wed 16 | 1 | Read + probe | [protocol `#compatibility`](https://kafka.apache.org/43/design/protocol/#compatibility) + diff two versions inside a schema | You can point at the exact field that appears at v7 | [`ProduceRequest.json`](https://github.com/apache/kafka/blob/3.9/clients/src/main/resources/common/message/ProduceRequest.json) |
-| Thu 17 | 4 | Deep build | Codec package: int8/16/32/64, string, nullable string, bytes, arrays + round-trip tests on fixtures from the real broker | Round-trip tests green | [ch. 06](https://krivaltsevich.com/kafka-internals/06-network-and-threading.html) skim for threading model |
-| Fri 18 | 2 | Build | Version-aware decode/encode per request type | Same request parses correctly as v3 and as v8 | [`MetadataRequest.json`](https://github.com/apache/kafka/blob/3.9/clients/src/main/resources/common/message/MetadataRequest.json) · [`ProduceRequest.json`](https://github.com/apache/kafka/blob/3.9/clients/src/main/resources/common/message/ProduceRequest.json) |
-| Sat 19 | 4 | Build | Error code enum + response helpers (2h) · config loading from `server.properties` (2h) | Unknown API key returns `UNSUPPORTED_VERSION`, not a crash | [`Errors.java`](https://github.com/apache/kafka/blob/3.9/clients/src/main/java/org/apache/kafka/common/protocol/Errors.java) + [broker configs](https://kafka.apache.org/43/configuration/broker-configs/) |
-| Sun 20 | 4 | Build + test | Virtual thread per connection, per-connection ordering, graceful shutdown, structured request logging | 50 concurrent clients; correlation ids never crossed; one log line per request | [JEP 444](https://openjdk.org/jeps/444) + [virtual threads guide](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html) |
-| Mon 21 | 2 | Review | Integration harness: spin broker, run official client, assert (1h) · `docs/01-protocol-codec.md` (1h) | `mvn verify` boots castle, an official client talks to it, tests pass | [JUnit 5](https://junit.org/junit5/docs/current/user-guide/) + [ch. 17](https://krivaltsevich.com/kafka-internals/17-consumer-client.html) skim |
+| Tue 15 | 1 | Read | Message schema README — the `validVersions` / `flexibleVersions` fields — then skim one schema file alongside it | You can say what each field in a schema entry means | [message schema README](https://github.com/apache/kafka/blob/trunk/clients/src/main/resources/common/message/README.md) |
+| Wed 16 | 1 | Read + probe | `#compatibility` (25m), then 15m finding the exact field in `ProduceRequest.json` that only exists from v7 | You can point at the field that appears at v7 and say why | [protocol `#compatibility`](https://kafka.apache.org/43/design/protocol/#compatibility) + [`ProduceRequest.json`](https://github.com/apache/kafka/blob/3.9/clients/src/main/resources/common/message/ProduceRequest.json) |
+| Thu 17 | 4 | Read + deep build | Read: `ProduceRequest.json` walked version by version (45m). Build: codec package — int8/16/32/64, string, nullable string, bytes, arrays, round-trip tests on fixtures from the real broker | Round-trip tests green on captured fixtures | [`ProduceRequest.json`](https://github.com/apache/kafka/blob/3.9/clients/src/main/resources/common/message/ProduceRequest.json) |
+| Fri 18 | 2 | Build | Version-aware decode/encode per request type; compare against `MetadataRequest.json` as the second shape (30m) | Same request parses correctly as v3 and as v8 | [`MetadataRequest.json`](https://github.com/apache/kafka/blob/3.9/clients/src/main/resources/common/message/MetadataRequest.json) |
+| Sat 19 | 4 | Read + build | Read: `Errors.java` retriable flag (30m) + broker configs (30m). Build: error code enum + response helpers; config loading from `server.properties` | Unknown API key returns `UNSUPPORTED_VERSION`, not a crash | [`Errors.java`](https://github.com/apache/kafka/blob/3.9/clients/src/main/java/org/apache/kafka/common/protocol/Errors.java) + [broker configs](https://kafka.apache.org/43/configuration/broker-configs/) |
+| Sun 20 | 4 | Read + build | Read: JEP 444 + virtual threads guide (1h). Build: virtual thread per connection, per-connection ordering, graceful shutdown, structured request logging | 50 concurrent clients; correlation ids never crossed; one log line per request | [JEP 444](https://openjdk.org/jeps/444) + [virtual threads guide](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html) |
+| Mon 21 | 2 | Build + review | Integration harness: spin broker, run official client, assert (1h); `docs/01-protocol-codec.md` (1h); 25m JUnit skim first | `mvn verify` boots castle, an official client talks to it, tests pass | [JUnit 5](https://junit.org/junit5/docs/current/user-guide/) |
 
 **Checkpoint 2 (21 Dec):** `mvn verify` green — boots castle, an official client talks to it, tests pass.
 
@@ -182,13 +192,13 @@ Thesis: *the broker never decodes a record it stores — it validates the header
 
 | Day | Hrs | Job | Work | Done when | Learning resources |
 |---|---|---|---|---|---|
-| Tue 22 | 1 | Read | [Message Format v2](https://kafka.apache.org/43/implementation/message-format/) → start your own byte table in `docs/02-record-batch.md` | Your table has every header field with its width | [Message Format v2](https://kafka.apache.org/43/implementation/message-format/) |
-| Wed 23 | 1 | Read | [ch. 01 Record Format](https://krivaltsevich.com/kafka-internals/01-record-format.html) — varints, zigzag, inner records | You can decode a varint by hand on paper | [ch. 01](https://krivaltsevich.com/kafka-internals/01-record-format.html) + [Protobuf varint guide](https://protobuf.dev/programming-guides/encoding/) |
-| Thu 24 | 4 | Deep build | Record batch v2 parser (2.5h) · varint codec + property-based fuzz tests (1.5h) | Parser prints key, value, timestamp from a real batch | [`DefaultRecordBatch.java`](https://github.com/apache/kafka/blob/3.9/clients/src/main/java/org/apache/kafka/common/record/DefaultRecordBatch.java) |
-| Fri 25 | 2 | Build (light) | CRC-32C validation via `java.util.zip.CRC32C`, reject with `CORRUPT_MESSAGE` | Flipping one byte fails validation with the right error code | [`CRC32C` javadoc](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/zip/CRC32C.html) |
-| Sat 26 | 4 | Build | `LogSegment` append + base-offset assignment (2h) · sparse offset index + binary-search lookup (2h) | 1,000 appends give consecutive offsets; random fetch at offset 734 returns the right record | [ch. 03 index section](https://krivaltsevich.com/kafka-internals/03-storage-log-engine.html) + [`OffsetIndex.java`](https://github.com/apache/kafka/blob/3.9/storage/src/main/java/org/apache/kafka/storage/internals/log/OffsetIndex.java) |
-| Sun 27 | 4 | Build + test | fsync policy, position tracking, segment rolling by size (2h) · crash test: `kill -9` mid-write, restart, recover (2h) | Restart after `kill -9`: no corruption, no phantom records | [OSTEP File Journaling](https://pages.cs.wisc.edu/~remzi/OSTEP/file-journaling.pdf) + [`LogSegment.java`](https://github.com/apache/kafka/blob/3.9/storage/src/main/java/org/apache/kafka/storage/internals/log/LogSegment.java) |
-| Mon 28 | 2 | Review | Truncate partial trailing batch on startup (1h) · `docs/03-write-path.md` (1h) | `kafka-dump-log.sh --print-data-log` parses your segment file | [`UnifiedLog.scala`](https://github.com/apache/kafka/blob/3.9/core/src/main/scala/kafka/log/UnifiedLog.scala) `recoverLogs` |
+| Tue 22 | 1 | Read | Message Format v2 — the fixed header section only (45m), then start your byte table in `docs/02-record-batch.md` | Your table has every header field with its width | [Message Format v2](https://kafka.apache.org/43/implementation/message-format/) — header section only |
+| Wed 23 | 1 | Read + probe | ch. 01 inner-record + varint sections (45m); 15m hexdumping a real batch from 9093 to check your table | Your byte table matches a real batch, field for field | [ch. 01 Record Format](https://krivaltsevich.com/kafka-internals/01-record-format.html) — inner records only |
+| Thu 24 | 4 | Read + deep build | Read: Protobuf varint/zigzag (30m). Build: record batch v2 parser (2h); varint codec + property-based fuzz tests (1h30) | Parser prints key, value, timestamp from a real batch | [Protobuf varint guide](https://protobuf.dev/programming-guides/encoding/) + [`DefaultRecordBatch.java`](https://github.com/apache/kafka/blob/3.9/clients/src/main/java/org/apache/kafka/common/record/DefaultRecordBatch.java) |
+| Fri 25 | 2 | Build (light) | CRC-32C validation via `java.util.zip.CRC32C`, reject with `CORRUPT_MESSAGE`; 20m on the CRC scope paragraph first | Flipping one byte fails validation with the right error code | [Message Format v2](https://kafka.apache.org/43/implementation/message-format/) — CRC paragraph + [`CRC32C` javadoc](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/zip/CRC32C.html) |
+| Sat 26 | 4 | Read + build | Read: `LogSegment.java` append path (30m). Build: `LogSegment` append + base-offset assignment (2h); sparse offset index + binary search (1h30) | 1,000 appends give consecutive offsets; random fetch at offset 734 returns the right record | [ch. 03 index section](https://krivaltsevich.com/kafka-internals/03-storage-log-engine.html) + [`LogSegment.java`](https://github.com/apache/kafka/blob/3.9/storage/src/main/java/org/apache/kafka/storage/internals/log/LogSegment.java) |
+| Sun 27 | 4 | Read + build | Read: OSTEP File Journaling (1h). Build: fsync policy, position tracking, segment rolling by size (1h30); crash test — `kill -9` mid-write, restart, recover (1h30) | Restart after `kill -9`: no corruption, no phantom records | [OSTEP File Journaling](https://pages.cs.wisc.edu/~remzi/OSTEP/file-journaling.pdf) |
+| Mon 28 | 2 | Build + review | Truncate partial trailing batch on startup (1h); `docs/03-write-path.md` (1h); 30m UnifiedLog `recoverLogs` first | `kafka-dump-log.sh --print-data-log` parses your segment file | [`UnifiedLog.scala`](https://github.com/apache/kafka/blob/3.9/core/src/main/scala/kafka/log/UnifiedLog.scala) |
 
 **Checkpoint 3 (28 Dec):** `kafka-dump-log.sh --print-data-log` parses castle's segment file. Byte-level compatibility, proven by Kafka's own tool.
 
@@ -200,13 +210,13 @@ Thesis: *interoperability is the product. Until the official client works, nothi
 
 | Day | Hrs | Job | Work | Done when | Learning resources |
 |---|---|---|---|---|---|
-| Tue 29 | 1 | Read | [ch. 16 The Producer Client](https://krivaltsevich.com/kafka-internals/16-producer-client.html) — batching, acks, retries | You can explain why the client batches and what `linger.ms` trades | [ch. 16](https://krivaltsevich.com/kafka-internals/16-producer-client.html) + [producer configs](https://kafka.apache.org/43/configuration/producer-configs/) |
-| Wed 30 | 1 | Read | [`InitProducerIdRequest.json`](https://github.com/apache/kafka/blob/3.9/clients/src/main/resources/common/message/InitProducerIdRequest.json) + [KIP-98](https://cwiki.apache.org/confluence/display/KAFKA/KIP-98+-+Exactly+Once+Delivery+and+Transactional+Messaging) motivation | You can say why idempotence needs a producer id | [KIP-98](https://cwiki.apache.org/confluence/display/KAFKA/KIP-98+-+Exactly+Once+Delivery+and+Transactional+Messaging) |
-| Thu 31 | 4 | Deep build | Produce v3–8 with acks=0/1 · InitProducerId v0 (1h) · delayed-response mechanism so acks blocks on durability (2h) | `kafka-console-producer.sh` writes 1,000 messages; producer starts with idempotence on | [`Sender.java`](https://github.com/apache/kafka/blob/3.9/clients/src/main/java/org/apache/kafka/clients/producer/internals/Sender.java) |
-| Fri 1 Jan | 2 | Build | Fetch v4–11, `session_id=0`, high watermark = LEO | `kafka-console-consumer.sh --offset 0` prints everything | [`FetchRequest.json`](https://github.com/apache/kafka/blob/3.9/clients/src/main/resources/common/message/FetchRequest.json) |
-| Sat 2 | 4 | Build | ListOffsets v1–5 earliest/latest (2h) · zero-copy fetch via `FileChannel.transferTo` (2h) | `--from-beginning` and default-latest both behave; measurable throughput gain | [ch. 09](https://krivaltsevich.com/kafka-internals/09-fetch-path.html) + [`ListOffsetsRequest.json`](https://github.com/apache/kafka/blob/3.9/clients/src/main/resources/common/message/ListOffsetsRequest.json) |
-| Sun 3 | 4 | Integrate | 100k message produce→consume test, order verified; fix whatever the official client exposes | Test green end to end | [`sendfile(2)`](https://man7.org/linux/man-pages/man2/sendfile.2.html) + [`FileChannel` javadoc](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/FileChannel.html) |
-| Mon 4 | 2 | Review | `docs/04-read-path.md` (1h) · CI wiring so `mvn verify` runs on push (1h) | Green CI badge; this is your **earliest resume-ready date** | No new reading — write the week up from your notes |
+| Tue 29 | 1 | Read | ch. 16 producer client — what `KafkaProducer` does before it talks to the broker (45m), notes on batching and `linger.ms` | You can explain why the client batches | [ch. 16 The Producer Client](https://krivaltsevich.com/kafka-internals/16-producer-client.html) — accumulator section |
+| Wed 30 | 1 | Read + probe | `InitProducerIdRequest.json` (25m) + KIP-98 motivation (25m); 10m watching init on 9093 | You can say why idempotence needs a producer id | [`InitProducerIdRequest.json`](https://github.com/apache/kafka/blob/3.9/clients/src/main/resources/common/message/InitProducerIdRequest.json) + [KIP-98](https://cwiki.apache.org/confluence/display/KAFKA/KIP-98+-+Exactly+Once+Delivery+and+Transactional+Messaging) |
+| Thu 31 | 4 | Read + deep build | Read: `Sender.java` (30m). Build: Produce v3–8 with acks=0/1 (1h30); InitProducerId v0 (1h); delayed-response mechanism so acks blocks on durability (1h) | `kafka-console-producer.sh` writes 1,000 messages; producer starts with idempotence on | [`Sender.java`](https://github.com/apache/kafka/blob/3.9/clients/src/main/java/org/apache/kafka/clients/producer/internals/Sender.java) + [producer configs](https://kafka.apache.org/43/configuration/producer-configs/) |
+| Fri 1 Jan | 2 | Build | Fetch v4–11 — `session_id=0`, high watermark = LEO; 30m on `FetchRequest.json` fields first | `kafka-console-consumer.sh --offset 0` prints everything | [`FetchRequest.json`](https://github.com/apache/kafka/blob/3.9/clients/src/main/resources/common/message/FetchRequest.json) |
+| Sat 2 | 4 | Read + build | Read: ch. 09 fetch path (45m). Build: ListOffsets v1–5 earliest/latest (1h30); zero-copy fetch via `FileChannel.transferTo` (1h45) | `--from-beginning` and default-latest both behave; measurable throughput gain | [ch. 09 Fetch Path](https://krivaltsevich.com/kafka-internals/09-fetch-path.html) + [`ListOffsetsRequest.json`](https://github.com/apache/kafka/blob/3.9/clients/src/main/resources/common/message/ListOffsetsRequest.json) + [`sendfile(2)`](https://man7.org/linux/man-pages/man2/sendfile.2.html) |
+| Sun 3 | 4 | Integrate | 100k message produce→consume test, order verified; fix whatever the official client exposes. No new reading | Test green end to end | No new reading — the client is the oracle |
+| Mon 4 | 2 | Build + review | `docs/04-read-path.md` (1h); CI wiring so `mvn verify` runs on push (1h) | Green CI badge; this is your **earliest resume-ready date** | No new reading — write up your own results |
 
 **Checkpoint 4 (4 Jan):** official producer and consumer work end to end, 100k messages, order preserved. **Earliest resume-ready date.** If applications need to start early, start here.
 
@@ -218,13 +228,13 @@ Thesis: *the broker does not assign partitions. It runs a membership state machi
 
 | Day | Hrs | Job | Work | Done when | Learning resources |
 |---|---|---|---|---|---|
-| Tue 5 | 1 | Read | [ch. 13](https://krivaltsevich.com/kafka-internals/13-group-coordination.html) — "Role & responsibilities" + what the coordinator owns | You can name the 4 concerns a coordinator owns | [ch. 13](https://krivaltsevich.com/kafka-internals/13-group-coordination.html) part 1 |
-| Wed 6 | 1 | Read + probe | ch. 13 classic-protocol lifecycle; run `kafka-console-consumer --group` on 9093 and watch JoinGroup | You can explain what a generation protects against, with a concrete failure if it didn't exist | [ch. 13](https://krivaltsevich.com/kafka-internals/13-group-coordination.html) part 2 + [Confluent consumer design](https://docs.confluent.io/kafka/design/consumer-design.html) |
-| Thu 7 | 4 | Deep build | Draw the 5-request sequence + generation rules first (1h) · FindCoordinator v0–2 + group registry (1h) · JoinGroup v0–5 state machine (2h) | One consumer joins, gets a member id, generation 1, and the leader flag | [`FindCoordinatorRequest.json`](https://github.com/apache/kafka/blob/3.9/clients/src/main/resources/common/message/FindCoordinatorRequest.json) + [`JoinGroupRequest.json`](https://github.com/apache/kafka/blob/3.9/clients/src/main/resources/common/message/JoinGroupRequest.json) |
-| Fri 8 | 2 | Build | SyncGroup v0–3 relay — assignment is opaque bytes, pass them through untouched | Assignment reaches the member unchanged | [`SyncGroupRequest.json`](https://github.com/apache/kafka/blob/3.9/clients/src/main/resources/common/message/SyncGroupRequest.json) |
-| Sat 9 | 4 | Build | Heartbeat v0–3 + LeaveGroup + session expiry (2.5h) · `kafka-consumer-groups.sh --describe` fields populated (1.5h) | Member survives one timeout; expiry detected; describe shows members, generation, assignment | [consumer configs](https://kafka.apache.org/43/configuration/consumer-configs/) + [`HeartbeatRequest.json`](https://github.com/apache/kafka/blob/3.9/clients/src/main/resources/common/message/HeartbeatRequest.json) |
-| Sun 10 | 4 | Integrate | Two consumers, four partitions, kill one — watch reassignment; fix what breaks | Reassignment observed, no partition double-assigned | [basic operations](https://kafka.apache.org/43/operations/basic-kafka-operations/) |
-| Mon 11 | 2 | Review | `docs/05-rebalance.md` (1h) · buffer (1h) | You can narrate a rebalance end to end, unprompted | No new reading — write the week up from your notes |
+| Tue 5 | 1 | Read | ch. 13 — "Role & responsibilities" + what the coordinator owns (45m), notes only | You can name the 4 concerns a coordinator owns | [ch. 13](https://krivaltsevich.com/kafka-internals/13-group-coordination.html) — role section only |
+| Wed 6 | 1 | Probe | Watch a real rebalance: run `kafka-consumer-consumer --group` against 9093 twice and read the JoinGroup in the debug log (45m), then re-read your Tuesday notes (15m) | You can describe what you saw in the log, in order | [basic operations](https://kafka.apache.org/43/operations/basic-kafka-operations/) |
+| Thu 7 | 4 | Read + deep build | Read: ch. 13 classic-protocol lifecycle (45m) + `FindCoordinatorRequest.json` (15m). Build: draw the 5-request sequence (45m); FindCoordinator v0–2 + group registry (1h); JoinGroup v0–5 state machine (1h15) | One consumer joins, gets a member id, generation 1, and the leader flag | [ch. 13](https://krivaltsevich.com/kafka-internals/13-group-coordination.html) — classic lifecycle + [`FindCoordinatorRequest.json`](https://github.com/apache/kafka/blob/3.9/clients/src/main/resources/common/message/FindCoordinatorRequest.json) + [`JoinGroupRequest.json`](https://github.com/apache/kafka/blob/3.9/clients/src/main/resources/common/message/JoinGroupRequest.json) |
+| Fri 8 | 2 | Build | SyncGroup v0–3 relay — assignment is opaque bytes, pass them through untouched; 20m on the schema | Assignment reaches the member unchanged | [`SyncGroupRequest.json`](https://github.com/apache/kafka/blob/3.9/clients/src/main/resources/common/message/SyncGroupRequest.json) |
+| Sat 9 | 4 | Read + build | Read: ch. 13 rebalance-protocols section (30m) + consumer configs (30m). Build: Heartbeat v0–3, LeaveGroup, session expiry; `kafka-consumer-groups.sh --describe` populated | Member survives one timeout; expiry detected; describe shows members, generation, assignment | [ch. 13](https://krivaltsevich.com/kafka-internals/13-group-coordination.html) — rebalance protocols + [consumer configs](https://kafka.apache.org/43/configuration/consumer-configs/) |
+| Sun 10 | 4 | Integrate | Two consumers, four partitions, kill one — watch reassignment and fix what breaks. No new reading | Reassignment observed, no partition double-assigned | No new reading — read your own broker's log |
+| Mon 11 | 2 | Review | `docs/05-rebalance.md` (1h); buffer (1h) — narrate a rebalance end to end, unprompted | You can narrate a rebalance end to end | No new reading — write the week up from your notes |
 
 **Checkpoint 5 (11 Jan):** one official consumer holds partitions and survives 60 seconds of polling without eviction.
 
@@ -236,13 +246,13 @@ Applications begin **Fri 15 Jan**. From this week the application slot occupies 
 
 | Day | Hrs | Job | Work | Done when | Learning resources |
 |---|---|---|---|---|---|
-| Tue 12 | 1 | Read | [`OffsetCommitRequest.json`](https://github.com/apache/kafka/blob/3.9/clients/src/main/resources/common/message/OffsetCommitRequest.json) + ch. 13 offset-management section | You can say where committed offsets live and why that matters | [`OffsetCommitRequest.json`](https://github.com/apache/kafka/blob/3.9/clients/src/main/resources/common/message/OffsetCommitRequest.json) |
-| Wed 13 | 1 | Read | [KIP-429](https://cwiki.apache.org/confluence/display/KAFKA/KIP-429%3A+Kafka+Consumer+Incremental+Rebalance+Protocol) — eager vs cooperative, why eager hurts | You can explain the stop-the-world cost of eager rebalancing | [KIP-429](https://cwiki.apache.org/confluence/display/KAFKA/KIP-429%3A+Kafka+Consumer+Incremental+Rebalance+Protocol) |
-| Thu 14 | 4 | Deep build | OffsetCommit v2–7 persisted to a `__consumer_offsets`-style log (2h) · OffsetFetch v1–5 (1h) · resume-after-restart test (1h) | Consumer resumes exactly where it stopped, across a broker restart | [`OffsetFetchRequest.json`](https://github.com/apache/kafka/blob/3.9/clients/src/main/resources/common/message/OffsetFetchRequest.json) + [consumer configs](https://kafka.apache.org/43/configuration/consumer-configs/) |
-| **Fri 15** | 2 | **Applications + build** | **Applications begin: resume, LinkedIn, Wellfound, Internshala — 5 sent (1h)** · JUnit state-machine tests for join/leave/expire/rebalance (1h) | 5 applications sent and tracked; 6 transitions covered | — (applications day) |
-| Sat 16 | 4 | Build + harden | Harden what the kill tests exposed · re-read the ch. 13 sections you couldn't explain out loud | Rebalance completes in under 3× session timeout | [ch. 13](https://krivaltsevich.com/kafka-internals/13-group-coordination.html) |
-| Sun 17 | 4 | Demo | README v1: what it is, how to run, what works (2h) · **record the two-consumer demo video (2h)** | A stranger can run it from the README in 5 minutes; video exists while it's fresh | [basic operations](https://kafka.apache.org/43/operations/basic-kafka-operations/) for the CLI in your README |
-| Mon 18 | 2 | Review | Applications: 5 more (10 total) · `docs` update | 10 sent, tracked in a sheet | No new reading — write the week up from your notes |
+| Tue 12 | 1 | Read | `OffsetCommitRequest.json` (30m) + ch. 13 offset-management section (30m) | You can say where committed offsets live and why that matters | [`OffsetCommitRequest.json`](https://github.com/apache/kafka/blob/3.9/clients/src/main/resources/common/message/OffsetCommitRequest.json) + [ch. 13](https://krivaltsevich.com/kafka-internals/13-group-coordination.html) — offset management |
+| Wed 13 | 1 | Read + probe | KIP-429 problem statement and "why eager hurts" (45m); 15m watching an eager rebalance on 9093 | You can explain the stop-the-world cost of eager rebalancing | [KIP-429](https://cwiki.apache.org/confluence/display/KAFKA/KIP-429%3A+Kafka+Consumer+Incremental+Rebalance+Protocol) |
+| Thu 14 | 4 | Read + deep build | Read: consumer configs for auto-commit (30m). Build: OffsetCommit v2–7 persisted to a `__consumer_offsets`-style log (2h); OffsetFetch v1–5 (1h); resume-after-restart test (30m) | Consumer resumes where it stopped across a broker restart | [`OffsetFetchRequest.json`](https://github.com/apache/kafka/blob/3.9/clients/src/main/resources/common/message/OffsetFetchRequest.json) + [consumer configs](https://kafka.apache.org/43/configuration/consumer-configs/) |
+| **Fri 15** | 2 | Applications + build | **Applications begin: 5 sent (1h)** · JUnit state-machine tests for join/leave/expire/rebalance (1h) | 5 applications tracked; 6 transitions covered | — (applications day) |
+| Sat 16 | 4 | Read + build | Read: re-read the ch. 13 sections you couldn't explain out loud (45m). Build: harden what the kill tests exposed (3h15) | Rebalance completes in under 3× session timeout | [ch. 13](https://krivaltsevich.com/kafka-internals/13-group-coordination.html) |
+| Sun 17 | 4 | Demo | README v1: what it is, how to run, what works (2h) · **record the two-consumer demo video (2h)**. No new reading | Runable from the README in 5 minutes; video exists | No new reading |
+| Mon 18 | 2 | Review | Applications: 5 more (10 total) · `docs` update. No new reading | 10 sent, tracked in a sheet | No new reading |
 
 **Checkpoint 6 (18 Jan):** two official consumers share partitions, survive one being killed, resume from committed offsets. **This is the demo that lands in interviews.**
 
@@ -256,13 +266,13 @@ Thesis: *a follower is just a consumer with a broker id. Replication is the same
 
 | Day | Hrs | Job | Work | Done when | Learning resources |
 |---|---|---|---|---|---|
-| Tue 19 | 1 | Read | [ch. 08](https://krivaltsevich.com/kafka-internals/08-replication.html) part 1 — replication basics, follower fetches | You can explain why replicas never enter the consumer path | [ch. 08](https://krivaltsevich.com/kafka-internals/08-replication.html) part 1 |
-| Wed 20 | 1 | Read | ch. 08 part 2 — ISR and the high watermark; derive the HW rule on paper | You can state when HW advances and why consumers can't read past it | [ch. 08](https://krivaltsevich.com/kafka-internals/08-replication.html) part 2 + [Kafka design doc](https://kafka.apache.org/43/design/design/) persistence section |
-| Thu 21 | 4 | Deep build | Multi-broker process model: 3 brokers, own ports and log dirs (2h) · Metadata returns all brokers, per-partition leader and replica list (2h) | Three brokers run from one command; client discovers the leader per partition | [ch. 12](https://krivaltsevich.com/kafka-internals/12-metadata-propagation.html) + [`MetadataRequest.json`](https://github.com/apache/kafka/blob/3.9/clients/src/main/resources/common/message/MetadataRequest.json) |
-| Fri 22 | 2 | Build | Follower fetcher thread per replica (replica_id set) | Follower appends what the leader has; offsets match | [ch. 09](https://krivaltsevich.com/kafka-internals/09-fetch-path.html) + [`FetchRequest.json`](https://github.com/apache/kafka/blob/3.9/clients/src/main/resources/common/message/FetchRequest.json) `ReplicaId` |
-| Sat 23 | 4 | Build | ISR tracking by recency (`replica.lag.time.max.ms` equivalent); stopped follower drops out | A stopped follower leaves ISR within the window | [broker configs](https://kafka.apache.org/43/configuration/broker-configs/) |
-| Sun 24 | 4 | Build | acks=all groundwork: hold the response until HW passes the record; verify with `kafka-log-dirs.sh` and `kafka-get-offsets.sh` | Both tools report sane values for all three brokers | [basic operations](https://kafka.apache.org/43/operations/basic-kafka-operations/) |
-| Mon 25 | 2 | Review | Applications: 8 (18 total) · `docs/06-replication.md` with the HW-vs-LEO diagram | Follower's LEO tracks the leader under load | No new reading — write the week up from your notes |
+| Tue 19 | 1 | Read | ch. 08 — replication basics and follower fetches (45m), notes on why replicas never enter the consumer path | You can explain why a replica is not a consumer | [ch. 08](https://krivaltsevich.com/kafka-internals/08-replication.html) — follower fetch section |
+| Wed 20 | 1 | Read + probe | ch. 08 — ISR section (45m); 15m looking at `kafka-log-dirs.sh` output on a real 3-broker setup | You can define ISR membership in one sentence | [ch. 08](https://krivaltsevich.com/kafka-internals/08-replication.html) — ISR section |
+| Thu 21 | 4 | Read + deep build | Read: ch. 08 high-watermark rule (45m) + design doc persistence (15m). Build: multi-broker process model (3 brokers, own ports and log dirs) (2h); Metadata returns all brokers, leader and replica list (1h) | Three brokers run from one command; client discovers the leader per partition | [ch. 08](https://krivaltsevich.com/kafka-internals/08-replication.html) — high watermark + [Kafka design doc](https://kafka.apache.org/43/design/design/) |
+| Fri 22 | 2 | Build | Follower fetcher thread per replica (`replica_id` set); 20m on the `ReplicaId` field | Follower appends what the leader has; offsets match | [`FetchRequest.json`](https://github.com/apache/kafka/blob/3.9/clients/src/main/resources/common/message/FetchRequest.json) |
+| Sat 23 | 4 | Read + build | Read: broker configs for replica lag (30m). Build: ISR tracking by recency (`replica.lag.time.max.ms` equivalent); stopped follower drops out | A stopped follower leaves ISR within the window | [broker configs](https://kafka.apache.org/43/configuration/broker-configs/) |
+| Sun 24 | 4 | Build | acks=all groundwork: hold the response until HW passes the record; verify with `kafka-log-dirs.sh` and `kafka-get-offsets.sh`. No new reading | Both tools report sane values for all three brokers | No new reading |
+| Mon 25 | 2 | Review | Applications: 8 (18 total) · `docs/06-replication.md` with the HW-vs-LEO diagram | The HW-vs-LEO diagram is correct and drawn from memory | No new reading |
 
 **Checkpoint 7 (25 Jan):** three brokers, one partition with two replicas, follower's LEO tracks the leader under load.
 
@@ -274,13 +284,13 @@ Thesis: *acks=all is a promise about the high watermark, and the high watermark 
 
 | Day | Hrs | Job | Work | Done when | Learning resources |
 |---|---|---|---|---|---|
-| Tue 26 | 1 | Read | [ch. 09](https://krivaltsevich.com/kafka-internals/09-fetch-path.html) — leader epoch and truncation | You can explain why a rejoining follower must cut back | [ch. 09](https://krivaltsevich.com/kafka-internals/09-fetch-path.html) |
-| Wed 27 | 1 | Read | [`ReplicaManager.scala`](https://github.com/apache/kafka/blob/3.9/core/src/main/scala/kafka/server/ReplicaManager.scala) — search `truncate`, `highWatermark` | You can point at where the real broker advances HW | [`ReplicaManager.scala`](https://github.com/apache/kafka/blob/3.9/core/src/main/scala/kafka/server/ReplicaManager.scala) |
-| Thu 28 | 4 | Deep build | Truncate-to-HW on follower rejoin + catch-up (2h) · min ISR enforcement returning `NOT_ENOUGH_REPLICAS` (2h) | Divergent tail truncates then catches up; ISR below threshold rejects writes | [topic configs](https://kafka.apache.org/43/configuration/topic-configs/) `min.insync.replicas` + [protocol `#error-codes`](https://kafka.apache.org/43/design/protocol/#error-codes) |
-| Fri 29 | 2 | Build | Failover drill: kill the leader, promote a follower via config, restart | No acknowledged record lost | [Kafka design doc](https://kafka.apache.org/43/design/design/) replication failure cases |
-| Sat 30 | 4 | Test | Fault injection with [`tc netem`](https://man7.org/linux/man-pages/man8/tc-netem.8.html): 200ms latency, 1% loss, follower killed mid-stream | All three behave per spec — no crash, no silent data loss | [`tc-netem(8)`](https://man7.org/linux/man-pages/man8/tc-netem.8.html) |
-| Sun 31 | 4 | Integrate | Replica consistency check across brokers (`kafka-replica-verification.sh` or a script) + README replication section | Offsets and bytes identical across replicas | [basic operations](https://kafka.apache.org/43/operations/basic-kafka-operations/) |
-| Mon 1 Feb | 2 | Review | Applications: 8 (26 total) · doc the failover semantics honestly, including what *can* be lost | Unacknowledged tail loss is documented, not hidden | [ch. 09](https://krivaltsevich.com/kafka-internals/09-fetch-path.html) · [Kafka design doc](https://kafka.apache.org/43/design/design/) |
+| Tue 26 | 1 | Read | ch. 09 — leader epoch and truncation (45m) | You can explain why a rejoining follower must cut back | [ch. 09 Fetch Path](https://krivaltsevich.com/kafka-internals/09-fetch-path.html) — truncation section |
+| Wed 27 | 1 | Read + probe | `ReplicaManager.scala` — search `truncate` and `highWatermark` (40m); 15m notes on what the real broker does | You can point at where the real broker advances HW | [`ReplicaManager.scala`](https://github.com/apache/kafka/blob/3.9/core/src/main/scala/kafka/server/ReplicaManager.scala) |
+| Thu 28 | 4 | Read + deep build | Read: error codes for `NOT_ENOUGH_REPLICAS` (30m). Build: truncate-to-HW on follower rejoin + catch-up (1h45); min ISR enforcement (1h45) | Divergent tail truncates then catches up; ISR below threshold rejects writes | [protocol `#error-codes`](https://kafka.apache.org/43/design/protocol/#error-codes) |
+| Fri 29 | 2 | Build | Failover drill: kill the leader, promote a follower via config, restart. 30m on the design doc's replication failure cases first | No acknowledged record lost | [Kafka design doc](https://kafka.apache.org/43/design/design/) — replication failure cases |
+| Sat 30 | 4 | Read + build | Read: `tc-netem(8)` (30m). Build: fault injection — 200ms latency, 1% loss, follower killed mid-stream | All three behave per spec — no crash, no silent data loss | [`tc-netem(8)`](https://man7.org/linux/man-pages/man8/tc-netem.8.html) |
+| Sun 31 | 4 | Integrate | Replica consistency check across brokers (`kafka-replica-verification.sh` or a script) + README replication section. No new reading | Offsets and bytes identical across replicas | No new reading |
+| Mon 1 Feb | 2 | Review | Applications: 8 (26 total) · doc the failover semantics honestly, including what *can* be lost | Unacknowledged tail loss is documented, not hidden | No new reading |
 
 **Checkpoint 8 (1 Feb):** kill the leader under acks=all load, promote, verify no acknowledged record is lost. The paragraph that makes this a distributed-systems project instead of a log implementation.
 
@@ -292,13 +302,13 @@ No new features. This week produces the graphs and tables for the README, and it
 
 | Day | Hrs | Job | Work | Done when | Learning resources |
 |---|---|---|---|---|---|
-| Tue 2 | 1 | Watch | [Gil Tene, *How NOT to Measure Latency*](https://www.youtube.com/watch?v=lJ8ydIuPFeU) — first half, at 1.25× | You can explain why averages and "percentile of percentiles" lie | [Gil Tene](https://www.youtube.com/watch?v=lJ8ydIuPFeU) |
-| Wed 3 | 1 | Watch | Second half — coordination omission, the trap in every failure graph | You can name the mistake before you make it | [Gil Tene](https://www.youtube.com/watch?v=lJ8ydIuPFeU) |
-| Thu 4 | 4 | Build | Benchmark harness: 3 runs each, single broker and 3-broker (2h) · throughput table, 1 KB and 10 KB messages (2h) | Raw results committed as CSV; table has real numbers, no rounding up | [basic operations](https://kafka.apache.org/43/operations/basic-kafka-operations/) `kafka-producer-perf-test.sh` flags |
-| Fri 5 | 2 | Build | Latency table: p50/p99/p999 for acks=1 vs acks=all | The acks=all cost is quantified, not asserted | [basic operations](https://kafka.apache.org/43/operations/basic-kafka-operations/) — `kafka-producer-perf-test.sh --producer-props` |
-| Sat 6 | 4 | Build | **Failure curve:** p99 vs time while a follower dies at t=30s and returns at t=60s | One graph showing the stall and recovery — the most convincing artifact in the repo | [Gil Tene](https://www.youtube.com/watch?v=lJ8ydIuPFeU) — coordination-omission section (~10 min) |
-| Sun 7 | 4 | Build | Dockerize: Dockerfile + compose with 3 brokers and a healthcheck | `docker compose up` gives a working cluster on a clean machine | [Dockerfile reference](https://docs.docker.com/reference/dockerfile/) + [Compose reference](https://docs.docker.com/reference/compose-file/) |
-| Mon 8 | 2 | Review | README: coverage matrix, benchmark tables, failure graph, design decisions, limitations · applications: 10 (36 total) | Every claim has a number, a test, or a tool output behind it | No new reading (write from your own results) |
+| Tue 2 | 1 | Watch | Gil Tene, *How NOT to Measure Latency* — first half, at 1.25× (50m) | You can explain why averages and "percentile of percentiles" lie | [Gil Tene](https://www.youtube.com/watch?v=lJ8ydIuPFeU) — first half |
+| Wed 3 | 1 | Watch | Second half — coordination omission, the trap in every failure graph (50m) | You can name the mistake before you make it | [Gil Tene](https://www.youtube.com/watch?v=lJ8ydIuPFeU) — second half |
+| Thu 4 | 4 | Build | Benchmark harness: 3 runs each, single broker and 3-broker (2h); throughput table at 1 KB and 10 KB messages (2h). No new reading | Raw results committed as CSV; table has real numbers | No new reading |
+| Fri 5 | 2 | Build | Latency table: p50/p99/p999 for acks=1 vs acks=all; 20m on the perf-test flags | The acks=all cost is quantified, not asserted | [basic operations](https://kafka.apache.org/43/operations/basic-kafka-operations/) — `kafka-producer-perf-test.sh --producer-props` |
+| Sat 6 | 4 | Build | **Failure curve:** p99 vs time while a follower dies at t=30s and returns at t=60s. 30m rewatched coordination-omission section first | One graph showing the stall and recovery | [Gil Tene](https://www.youtube.com/watch?v=lJ8ydIuPFeU) — coordination-omission section |
+| Sun 7 | 4 | Build | Dockerize: Dockerfile + compose with 3 brokers and a healthcheck; 30m on the references | `docker compose up` gives a working cluster on a clean machine | [Dockerfile reference](https://docs.docker.com/reference/dockerfile/) + [Compose reference](https://docs.docker.com/reference/compose-file/) |
+| Mon 8 | 2 | Review | README: coverage matrix, benchmark tables, failure graph, design decisions, limitations · applications: 10 (36 total) | Every claim has a number, a test, or a tool output behind it | No new reading — write from your own results |
 
 **Checkpoint 9 (8 Feb):** a stranger reads the README and believes the numbers, because every one has a command next to it.
 
@@ -308,13 +318,13 @@ No new features. This week produces the graphs and tables for the README, and it
 
 | Day | Hrs | Job | Work | Done when | Learning resources |
 |---|---|---|---|---|---|
-| Tue 9 | 1 | Demo | Script and record the 3-minute demo: create topic, produce, consume, kill leader, recover | Under 3 min, no narration gaps | No new reading |
-| Wed 10 | 1 | Docs | Architecture diagram: request path, write path, replication | Readable without the text | No new reading |
-| Thu 11 | 4 | Test | Final chaos pass: unknown API version, oversized request, corrupt batch, partial write | Each has a defined response; nothing crashes | [protocol `#error-codes`](https://kafka.apache.org/43/design/protocol/#error-codes) |
-| Fri 12 | 2 | Polish | Resume bullet with real numbers · GitHub description, topics, pinned repo | Bullet has the numbers in it | No new reading |
-| Sat 13 | 4 | Rehearse | Explain rebalance, zero-copy, HW, acks=all out loud; three passes; write the answers down | You can do 90 seconds on each without notes | [ch. 08](https://krivaltsevich.com/kafka-internals/08-replication.html) — re-read before rehearsing |
-| Sun 14 | 4 | Apply | Applications: 10 (46 total) · DSA prep 2h/day resumes here through April | — | No new reading |
-| Mon 15 | 2 | Close | Tag `v1.0` · final read of `docs/` for anything you can't defend | Project closed; applications and interviews only from here | No new reading |
+| Tue 9 | 1 | Demo | Script and record the 3-minute demo: create topic, produce, consume, kill leader, recover. No new reading | Under 3 min, no narration gaps | No new reading |
+| Wed 10 | 1 | Docs | Architecture diagram: request path, write path, replication. No new reading | Readable without the text | No new reading |
+| Thu 11 | 4 | Test | Final chaos pass: unknown API version, oversized request, corrupt batch, partial write; 30m on error codes first | Each has a defined response; nothing crashes | [protocol `#error-codes`](https://kafka.apache.org/43/design/protocol/#error-codes) |
+| Fri 12 | 2 | Polish | Resume bullet with real numbers · GitHub description, topics, pinned repo. No new reading | Bullet has the numbers in it | No new reading |
+| Sat 13 | 4 | Rehearse | Explain rebalance, zero-copy, HW, acks=all out loud, three passes; 45m re-reading ch. 08 first | You can do 90 seconds on each without notes | [ch. 08](https://krivaltsevich.com/kafka-internals/08-replication.html) — re-read before rehearsing |
+| Sun 14 | 4 | Apply | Applications: 10 (46 total) · DSA prep 2h/day resumes here through April. No new reading | — | No new reading |
+| Mon 15 | 2 | Close | Tag `v1.0` · final read of `docs/` for anything you can't defend. No new reading | Project closed; applications and interviews only | No new reading |
 
 **Reading:** nothing new this week. If you re-read one thing, make it [ch. 08](https://krivaltsevich.com/kafka-internals/08-replication.html) — it's what interviewers push hardest on.
 
@@ -336,26 +346,35 @@ No new features. This week produces the graphs and tables for the README, and it
 | 10 | 1 | 1 | 4 | 2 | 4 | 4 | 2 | 18 |
 | **Total** | **10** | **10** | **40** | **20** | **40** | **40** | **20** | **180** |
 
-**Where the hours go:** ~25h reading (Tue/Wed plus Thursday openers), ~135h building and testing, ~20h docs and evidence. The two 1-hour days carry **all** the primary reading — that's what makes the 4-hour days pure implementation.
+**Where the hours go:** **~22h reading**, ~138h building and testing, ~20h docs and evidence. Reading sits on Tue/Wed for the small items and in the first hour of Thu/Sat for the long ones. If a read overruns — and ch. 01, 03, 08 and 13 will — it eats build time, not sleep.
 
 ## Reading load at a glance
 
-Every day's link is in its row above. This table is the same material grouped by source, for when you want to read a whole chapter in one sitting.
+Every day's link is in its row above. This table is the same material with honest time costs, measured against the two days you already spent on the paper.
 
-| Resource | When | Volume |
+| Resource | Where it lands | Realistic cost |
 |---|---|---|
-| [Kafka paper](https://www.microsoft.com/en-us/research/wp-content/uploads/2017/09/Kafka.pdf) | W1 Tue | ~8 pages (§2–3) |
-| [Kreps, *The Log*](https://web.archive.org/web/20140317082022/http:/engineering.linkedin.com/distributed-systems/log-what-every-software-engineer-should-know-about-real-time-datas-unifying) | W1 Wed | ~45 min |
-| [Kafka Internals](https://krivaltsevich.com/kafka-internals/) ch. 00–04, 06–09, 12, 13, 16, 17 | W1–W8, Tue/Wed | ~14 chapters, read selectively |
-| [Protocol Guide](https://kafka.apache.org/43/design/protocol/) anchors + 13 JSON schemas | W1–W8 | ~6 sections, 13 schemas |
-| [Message Format v2](https://kafka.apache.org/43/implementation/message-format/) | W3 Tue | ~20 min, twice |
-| [OSTEP File Journaling](https://pages.cs.wisc.edu/~remzi/OSTEP/file-journaling.pdf) | W3 Sun | ~30 pages |
-| [KIP-98](https://cwiki.apache.org/confluence/display/KAFKA/KIP-98+-+Exactly+Once+Delivery+and+Transactional+Messaging) · [KIP-429](https://cwiki.apache.org/confluence/display/KAFKA/KIP-429%3A+Kafka+Consumer+Incremental+Rebalance+Protocol) | W4 Wed, W6 Wed | motivation sections only |
-| [Gil Tene, *How NOT to Measure Latency*](https://www.youtube.com/watch?v=lJ8ydIuPFeU) | W9 Tue + Wed | ~50 min at 1.25× |
+| [Kafka paper](https://www.microsoft.com/en-us/research/wp-content/uploads/2017/09/Kafka.pdf) §2–3 | W1 Tue | **2–3h** — you already spent this. Dense, worth it, done |
+| [Kreps, *The Log*](https://web.archive.org/web/20140317082022/http:/engineering.linkedin.com/distributed-systems/log-what-every-software-engineer-should-know-about-real-time-datas-unifying) | W1 Wed + Thu | ~1.5h, split at "Logs in distributed systems" |
+| [ch. 00](https://krivaltsevich.com/kafka-internals/00-overview.html) | W1 Wed | 30 min — it's an overview, not a dissection |
+| [ch. 02](https://krivaltsevich.com/kafka-internals/02-wire-protocol.html) framing | W1 Thu | 45 min, framing section only |
+| [ch. 12](https://krivaltsevich.com/kafka-internals/12-metadata-propagation.html) | W1 Sun | 40 min |
+| [Message Format v2](https://kafka.apache.org/43/implementation/message-format/) | W3 Tue + Thu | 45m header section, 20m CRC paragraph |
+| [ch. 01](https://krivaltsevich.com/kafka-internals/01-record-format.html) inner records | W3 Wed | 45 min — varints and zigzag only |
+| [ch. 03](https://krivaltsevich.com/kafka-internals/03-storage-log-engine.html) index section | W3 Sat | 30 min, one section |
+| [OSTEP File Journaling](https://pages.cs.wisc.edu/~remzi/OSTEP/file-journaling.pdf) | W3 Sun | ~1h for the journaling chapter |
+| [ch. 16](https://krivaltsevich.com/kafka-internals/16-producer-client.html) accumulator | W4 Tue | 45 min |
+| [ch. 09](https://krivaltsevich.com/kafka-internals/09-fetch-path.html) | W4 Sat, W8 Tue | 45 min each time, different sections |
+| [ch. 13](https://krivaltsevich.com/kafka-internals/13-group-coordination.html) | W5 Tue–Thu, W6 Tue + Sat | **2.5h total**, split across four sittings |
+| [ch. 08](https://krivaltsevich.com/kafka-internals/08-replication.html) | W7 Tue–Thu, W10 Sat | **2.25h total** — the densest chapter; it gets the most slots |
+| [ch. 06](https://krivaltsevich.com/kafka-internals/06-network-and-threading.html) | W2 Thu | 30 min skim for the threading model |
+| [ch. 17](https://krivaltsevich.com/kafka-internals/17-consumer-client.html) | W2 Mon | 25 min skim |
+| [KIP-98](https://cwiki.apache.org/confluence/display/KAFKA/KIP-98+-+Exactly+Once+Delivery+and+Transactional+Messaging) · [KIP-429](https://cwiki.apache.org/confluence/display/KAFKA/KIP-429%3A+Kafka+Consumer+Incremental+Rebalance+Protocol) | W4 Wed, W6 Wed | motivation sections only, 25 min each |
+| [Gil Tene, *How NOT to Measure Latency*](https://www.youtube.com/watch?v=lJ8ydIuPFeU) | W9 Tue + Wed | 50 min each half at 1.25× |
 
-**Deliberately skipped:** [ch. 05](https://krivaltsevich.com/kafka-internals/05-tiered-storage.html) (tiered storage), [ch. 10](https://krivaltsevich.com/kafka-internals/10-kraft-consensus.html)–[11](https://krivaltsevich.com/kafka-internals/11-kraft-controller.html) (KRaft), [ch. 14](https://krivaltsevich.com/kafka-internals/14-transactions-eos.html) (transactions), [ch. 15](https://krivaltsevich.com/kafka-internals/15-share-groups.html) (share groups), [ch. 18](https://krivaltsevich.com/kafka-internals/18-security.html)–[21](https://krivaltsevich.com/kafka-internals/21-kafka-connect.html). All out of scope — reading them now spends hours on systems you aren't building.
+**Total reading: ~22h across 10 weeks.** That is deliberately less than the earlier plan claimed, because the earlier plan was fiction. The hours that "freed up" went into the build column, where the real learning happens.
 
----
+**Deliberately skipped:** [ch. 05](https://krivaltsevich.com/kafka-internals/05-tiered-storage.html) (tiered storage), [ch. 10](https://krivaltsevich.com/kafka-internals/10-kraft-consensus.html)–[11](https://krivaltsevich.com/kafka-internals/11-kraft-controller.html) (KRaft), [ch. 14](https://krivaltsevich.com/kafka-internals/14-transactions-eos.html) (transactions), [ch. 15](https://krivaltsevich.com/kafka-internals/15-share-groups.html) (share groups), [ch. 18](https://krivaltsevich.com/kafka-internals/18-security.html)–[21](https://krivaltsevich.com/kafka-internals/21-kafka-connect.html). All out of scope.
 
 ## Checkpoints you can fail
 
