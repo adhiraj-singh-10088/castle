@@ -5,6 +5,7 @@ A Kafka-compatible, replicated message broker written from the wire protocol up 
 **Window:** Tue 8 Dec 2026 → Mon 15 Feb 2027 (70 days)
 **Applications start:** Fri 15 Jan 2027 (background process, not a phase)
 **Total effort:** ~180h, scheduled to match your week — 18h/week, no day over its budget
+**Progress:** Week 1 reading done (Tue, Wed, Thu). Next: Thu's build block → Kafka on 9093, then framing.
 
 ---
 
