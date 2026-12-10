@@ -4,7 +4,7 @@ Update this file after every meaningful implementation change.
 
 ## Current Phase
 
-- Phase 1 — Week 1, day 3 of 7 (Thu 10 Dec). Reading is done for the week; the build block is the next thing to run. No broker code yet.
+- Phase 1 — Week 1, day 3 of 7 (Thu 10 Dec) build block complete, closed just after midnight. Framing and the request header are coded and green; Friday's remaining piece is the response header plus the correlation-id echo.
 
 ## Current Goal
 
@@ -19,14 +19,17 @@ Update this file after every meaningful implementation change.
 - **Mon 8 Dec** — `docs/00-mental-model.md`: the broker's 4 jobs in your own words.
 - **Tue 9 Dec** — `docs/01-why-log-over-queue.md`: replayability, consumer-owned position, one offset per subscription.
 - **Thu 10 Dec (reading half)** — Kreps' *The Log* finished, ch. 02 framing read.
+- **Thu 10 Dec (build half, oracle)** — Kafka 3.9 running on 9093; `castle-smoke` produced and consumed (100 messages, 1 segment, 1789 bytes); `kafka-dump-log.sh` output matches `docs/dev-setup.md` (count 100, magic 2, crc 1741228805, isvalid true). Verified again on 11 Dec.
+- **Thu 10 Dec (build half, code)** — `network/RequestFrame.read` implemented from the skeleton: 4-byte prefix via `readNBytes`, clean EOF → `null`, truncated prefix/body → `EOFException`, negative or >100 MB length → `IOException`. `RequestFrameTest` 6/6 green.
+- **Thu 10 Dec (build half, header)** — `protocol/Header.parse` implemented: four relative reads in wire order, `-1` → null client id, cursor left at the body. `HeaderTest` 3/3 green. End-to-end against `Server`: `[conn 1] header: api_key=18(ApiVersions) api_version=4 correlation_id=1 client_id="nc-test"` for a hand-built frame. `mvn verify` 9/9 green.
 
 ## In Progress
 
-- **Thu 10 Dec (build half)** — install the reference Kafka 3.9 distribution on 9093, produce and consume 100 messages, dump one segment with `kafka-dump-log.sh`; then the 4-byte length frame decoder + hexdump logger.
+- Nothing in flight. Thursday's build block is closed; the day's "name every field in the first 20 bytes" check was met with the server's own log line.
 
 ## Next Up
 
-- **Fri 11 Dec** — request header v1 (correlation id, client id) + response header v0. 30 min reading on `#common-request-and-response-structure` first.
+- **Fri 11 Dec** — response header v0 + writing length-prefixed replies (the request header v1 half is already done). 30 min reading on `#common-request-and-response-structure` first.
 - **Sat 12 Dec** — ApiVersions v0–2 and the `UNSUPPORTED_VERSION` fallback dance; debug against tcpdump captured from 9093.
 - **Sun 13 Dec** — Metadata v0–8: brokers, cluster id, controller, partitions, leader, ISR, auto-create.
 - **Mon 14 Dec** — CreateTopics v0–4 + config parsing, then `docs/week1-review.md` and **Checkpoint 1**: `kafka-topics.sh --list` returns topics that castle created.
@@ -50,5 +53,5 @@ Update this file after every meaningful implementation change.
 - Read `PLAN.md` before starting any work; it is the schedule and the scope authority.
 - Read `idea.md` for why any given subsystem exists and which cuts were deliberate.
 - Reference broker runs on 9093, castle on 9092. Never swap them — 9092 is what the official client defaults to.
-- Current date is Thu 10 Dec 2026, 12:51 IST. On schedule: Week 1 is Tue 8 – Mon 14 Dec.
+- Current date is Fri 11 Dec 2026, 01:10 IST. On schedule: Week 1 is Tue 8 – Mon 14 Dec. Thursday's build block finished at ~01:05.
 - The two `docs/` files written so far are bullet lists. That's fine as working notes, but `PLAN.md` asks for "a paragraph plus a diagram" — expand them before they become the README's design chapter.

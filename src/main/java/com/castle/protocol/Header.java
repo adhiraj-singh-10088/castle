@@ -23,19 +23,9 @@ import java.nio.charset.StandardCharsets;
  */
 public record Header(short apiKey, short apiVersion, int correlationId, String clientId) {
 
-    /**
-     * Decodes a request header from the start of {@code frame}.
-     *
-     * <p>TODO — this is yours to write. Read the four fields above in order. Two details that
-     * matter:
-     * <ul>
-     *   <li>{@link ByteBuffer} is big-endian by default, which is exactly what Kafka uses.
-     *       Do not flip it.</li>
-     *   <li>A length of {@code -1} means a null client id — not an empty string.</li>
-     * </ul>
-     * Leave the buffer's position just after the client id; the body starts there.
-     */
+
     public static Header parse(ByteBuffer frame) {
+        
         throw new UnsupportedOperationException("TODO: read api_key, api_version, correlation_id, client_id");
     }
 

@@ -1,5 +1,10 @@
 package com.castle.network;
 
+import java.io.DataInputStream;
+import java.io.EOFException;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+
 /**
  * Reads Kafka's length-prefixed frames off a stream.
  *
@@ -9,30 +14,29 @@ package com.castle.network;
  */
 public final class RequestFrame {
 
-    private RequestFrame() {
-    }
+    private RequestFrame() {}
+    
+    public static byte[] read(DataInputStream in) throws IOException{
+        byte[] prefix = in.readNBytes(4);
+        if (prefix.length == 0) {
+            return null;
+        }
+        if (prefix.length < 4) {
+            throw new EOFException("Length bytes not received!");
+        }
 
-    /**
-     * Reads one frame and returns its body (the length prefix is consumed, not returned).
-     *
-     * <p>TODO — this is yours to write. The contract, in order:
-     * <ol>
-     *   <li>Read a 4-byte big-endian signed int. That is the body length, in bytes.</li>
-     *   <li>Read exactly that many bytes. A single {@code read()} may return fewer than you
-     *       asked for; the frame is not complete until every byte has arrived.</li>
-     *   <li>If the stream ends cleanly <em>before any byte of the length prefix</em>, return
-     *       {@code null} — that's a client hanging up, not an error.</li>
-     *   <li>If the stream ends in the middle of a prefix or a body, throw
-     *       {@link java.io.EOFException}. A half-frame is a real failure and must not be
-     *       silently swallowed.</li>
-     * </ol>
-     *
-     * <p>Sanity check: a negative or absurd length (&gt; 100 MB) is a corrupt stream, not a
-     * message. Throw {@link java.io.IOException} for those.
-     *
-     * @return the frame body, or {@code null} on a clean end of stream
-     */
-    public static byte[] read(java.io.DataInputStream in) throws java.io.IOException {
-        throw new UnsupportedOperationException("TODO: read the 4-byte length, then exactly that many bytes");
-    }
+        int length = ByteBuffer.wrap(prefix).getInt();
+        
+        if (length < 0 || length > 100*1024*1024 ){
+            throw new IOException("Invalid message length!");
+        }
+
+        byte[] body = in.readNBytes(length);
+
+        if (body.length != length) {
+            throw new EOFException("All body bytes not received!");
+        }
+
+        return body;
+        }
 }
