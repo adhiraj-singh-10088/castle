@@ -25,8 +25,21 @@ public record Header(short apiKey, short apiVersion, int correlationId, String c
 
 
     public static Header parse(ByteBuffer frame) {
-        
-        throw new UnsupportedOperationException("TODO: read api_key, api_version, correlation_id, client_id");
+        short apiKey = frame.getShort();
+        short apiVersion = frame.getShort();
+        int correlationId = frame.getInt();
+        short len = frame.getShort();
+
+        String clientId;
+        if (len < 0) {
+            clientId = null;
+        } else {
+            byte[] id = new byte[len];
+            frame.get(id);
+            clientId = new String(id, StandardCharsets.UTF_8);
+        }
+        return new Header(apiKey,apiVersion,correlationId,clientId);
+
     }
 
     /** Human-readable form for the log line. */
