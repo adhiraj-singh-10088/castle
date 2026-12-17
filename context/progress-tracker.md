@@ -4,11 +4,14 @@ Update this file after every meaningful implementation change.
 
 ## Current Phase
 
-- Phase 1 — Week 1, day 4 of 7 (Fri 11 Dec) was missed (bench press competition). Thursday's build block is complete and pushed. Catch-up: Sun 13 runs Fri + Sat, Mon 14 runs Sun's Metadata, Tue 15 runs CreateTopics + the checkpoint; Week 2 starts Wed 16.
+- Phase 1 — **Week 1 complete (18 Dec 2026, after a 7-day gap)**: framing, request/response headers,
+  ApiVersions, Metadata, CreateTopics. **Checkpoint 1 green.** Moving into Week 2 — codec discipline
+  and control plane (Tue 15 – Mon 21 Dec).
 
 ## Current Goal
 
-- Finish Week 1 (Tue 8 – Mon 14 Dec): framing, request/response headers, ApiVersions, Metadata, CreateTopics.
+- Week 2: finish the codec package + control plane, land **Checkpoint 2** — `mvn verify` boots
+  castle, an official client talks to it, tests pass.
 
 ## Completed
 
@@ -22,23 +25,32 @@ Update this file after every meaningful implementation change.
 - **Thu 10 Dec (build half, oracle)** — Kafka 3.9 running on 9093; `castle-smoke` produced and consumed (100 messages, 1 segment, 1789 bytes); `kafka-dump-log.sh` output matches `docs/dev-setup.md` (count 100, magic 2, crc 1741228805, isvalid true). Verified again on 11 Dec.
 - **Thu 10 Dec (build half, code)** — `network/RequestFrame.read` implemented from the skeleton: 4-byte prefix via `readNBytes`, clean EOF → `null`, truncated prefix/body → `EOFException`, negative or >100 MB length → `IOException`. `RequestFrameTest` 6/6 green.
 - **Thu 10 Dec (build half, header)** — `protocol/Header.parse` implemented: four relative reads in wire order, `-1` → null client id, cursor left at the body. `HeaderTest` 3/3 green. End-to-end against `Server`: `[conn 1] header: api_key=18(ApiVersions) api_version=4 correlation_id=1 client_id="nc-test"` for a hand-built frame. `mvn verify` 9/9 green.
+- **Fri 18 Dec (recovery block — covers Fri 11, Sat 12, Sun 13, Mon 14, Thu 17, Fri 18)** —
+  - `protocol/ByteWriter`, `protocol/ByteReader`: int8/16/32/64, bool, nullable string (int16 length, -1 = null), array header (int32 count, -1 = null array). `ByteCodecTest` 3/3.
+  - `network/ResponseFrame.write` + dispatch in `network/Server`: response header v0 (correlation id echo), length prefix, api_key → handler switch (18, 3, 19), unknown api_key closes the connection.
+  - `protocol/SupportedApis` (13 APIs, non-flexible caps), `protocol/ErrorCodes` (0, 3, 35, 36, 37, 38).
+  - `broker/ApiVersionsHandler` v0–2; v4 request → v0-format body, error 35 + api list; client retries v2. `ApiVersionsHandlerTest` 3/3.
+  - `broker/MetadataHandler` v0–8: brokers (node 1), cluster id, controller, partitions/leader/epoch/replicas/ISR/offline, `is_internal`, auto-create, null topics = all, authorized ops = INT32_MIN. `MetadataHandlerTest` 5/5 (incl. v3 vs v8 shapes).
+  - `broker/CreateTopicsHandler` v0–4: create, duplicate → 36 + message, `validate_only`, rf must be 1 (−1 default), `INVALID_PARTITIONS`/`INVALID_REPLICATION_FACTOR`. `CreateTopicsHandlerTest` 4/4.
+  - `broker/TopicCatalog`, `broker/BrokerState`: in-memory name → partition count; node 1, host, port, `castle-local-0001`.
+  - `AdminClientIT` (failsafe): official `kafka-clients` 3.9 AdminClient against in-process castle — `createTopics` + `listTopics` round-trip, `describeCluster` via Metadata fallback. 2/2.
+  - `mvn verify`: **24 unit + 2 IT green**.
+  - **Checkpoint 1**: `kafka-topics.sh --bootstrap-server 127.0.0.1:9092 --create --topic castle-cli-demo --partitions 3 --replication-factor 1` → `Created topic castle-cli-demo.`; `--list` → `castle-cli-demo`; duplicate create → Kafka's `TopicExistsException: Topic 'castle-cli-demo' already exists.` from our 36 + message. Handshake proved: ApiVersions v4 → 35 → v2 → Metadata v8 → CreateTopics v4.
+  - `docs/week1-review.md` written (handshake transcript, version-field table, decisions).
 
 ## In Progress
 
-- Nothing in flight. Thursday's build block is closed; the day's "name every field in the first 20 bytes" check was met with the server's own log line.
+- Nothing in flight.
 
 ## Next Up
 
-- **Fri 11 Dec (moved to Sun 13)** — response header v0 + writing length-prefixed replies (the request header v1 half is already done).
-- **Recovery targets (revised 12 Dec)** — Week 1 checkpoint Fri 18 (CreateTopics, 2h, birthday); Week 2 checkpoint Tue 22 (about 2h past Mon 21); Week 3 checkpoint Mon 28; Week 4 delivered 2–3 Jan with docs + CI on Mon 4. No slack left in the 15–28 Dec window.
-- **Sun 13, 3h** — response header v0 (2h) + start ApiVersions. **Mon 14, 3h** — finish ApiVersions. **Tue 15** — two exams, no code. **Wed 16, 4h** — Metadata. **Thu 17** — exam, no code. **Fri 18, 2h** — CreateTopics + `kafka-topics.sh --list`, Week 1 checkpoint.
-- **Sat 12 Dec** — ApiVersions v0–2 and the `UNSUPPORTED_VERSION` fallback dance; debug against tcpdump captured from 9093.
-- **Sun 13 Dec** — Metadata v0–8: brokers, cluster id, controller, partitions, leader, ISR, auto-create.
-- **Mon 14 Dec** — CreateTopics v0–4 + config parsing, then `docs/week1-review.md` and **Checkpoint 1**: `kafka-topics.sh --list` returns topics that castle created.
+- **Sat 19 Dec (4h)** — read `Errors.java` retriable flag (30m) + broker configs (30m). Build: error code enum + response helpers; config loading from `server.properties`; unknown API key returns `UNSUPPORTED_VERSION` instead of closing.
+- **Sun 20 Dec (4h)** — read JEP 444 + virtual threads guide (1h). Build: per-connection ordering, graceful shutdown, structured request logging; 50 concurrent clients, correlation ids never crossed.
+- **Mon 21 Dec (2h)** — integration harness (AdminClientIT already exists — extend/adopt); `docs/01-protocol-codec.md`; 25m JUnit skim first. **Checkpoint 2**: `mvn verify` green.
+- **Reading backlog from the gap** — Week 2 Tue: message schema README (`validVersions`/`flexibleVersions`); Wed: `#compatibility` + the v7-only field in `ProduceRequest.json`; Thu: `ProduceRequest.json` walked version by version.
 
 ## Open Questions
 
-- Partition count policy for auto-created topics — fixed at 1, or configurable via broker config? Decide before the Metadata handler lands (Sun 13 Dec).
 - Whether the offsets log should be a real compacted topic or a plain append-only file with periodic rewrite. Decide before Week 6.
 - Exact fsync default: per batch, per N batches, or time-based. Decide during the Week 3 storage work, then document it.
 
@@ -49,12 +61,16 @@ Update this file after every meaningful implementation change.
 - **Static partition assignment instead of a controller** — automatic leader election is a Raft problem and a separate project; documented as a boundary in the README.
 - **`kafka-clients` is test scope only** — if the broker could use Kafka's own classes, the exercise proves nothing.
 - **No database** — all state is files in the log directory, rebuilt on startup.
+- **Auto-created topics get 1 partition** (`TopicCatalog.defaultPartitions`) — single broker; no replica assignment to invent yet.
+- **ApiVersions advertises all 13 planned APIs** (caps from PLAN.md) even when only some have handlers; the version window is the contract, unimplemented keys close the connection.
+- **Authorized operations are always INT32_MIN** — the "not requested / unknown" value; there are no ACLs.
+- **Cluster id is a literal** — `castle-local-0001`; never generated.
 
 ## Session Notes
 
 - Read `PLAN.md` before starting any work; it is the schedule and the scope authority.
 - Read `idea.md` for why any given subsystem exists and which cuts were deliberate.
 - Reference broker runs on 9093, castle on 9092. Never swap them — 9092 is what the official client defaults to.
-- Current date is Sat 12 Dec 2026, 21:45 IST. Friday 11 Dec slipped (competition); the recovery plan above is agreed. The reference broker is stopped — restart it before Saturday's ApiVersions work, the data directory persists.
-- Full free days, no college: **25–27 Dec** and **1–3 Jan**. Use them to absorb exam-period slippage inside the current week, and to read the next week's material early — not to start the next week's code before the current checkpoint is green. Exams run from Tue 15 Dec; end date still unknown.
-- The two `docs/` files written so far are bullet lists. That's fine as working notes, but `PLAN.md` asks for "a paragraph plus a diagram" — expand them before they become the README's design chapter.
+- Current date is Fri 18 Dec 2026, ~01:45 IST. Checkpoint 1 was reached at the end of the recovery block. The reference broker is still stopped; castle was run for the CLI check and stopped again.
+- Full free days, no college: **25–27 Dec** and **1–3 Jan**. Use them to absorb exam-period slippage inside the current week, and to read the next week's material early — not to start the next week's code before the current checkpoint is green.
+- The two `docs/` files written so far are bullet lists. That's fine as working notes, but `PLAN.md` asks for "a paragraph plus a diagram" — expand them before they become the README's design chapter. (`docs/week1-review.md` is the first one with real prose.)

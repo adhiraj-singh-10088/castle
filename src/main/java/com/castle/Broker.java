@@ -1,5 +1,6 @@
 package com.castle;
 
+import com.castle.broker.BrokerState;
 import com.castle.network.Server;
 
 import java.io.IOException;
@@ -21,6 +22,6 @@ public final class Broker {
         System.out.printf("castle %s — listening on %s:%d%n", VERSION, host, port);
         System.out.println("waiting for connections (ctrl-c to stop)");
 
-        new Server(host, port).run();
+        new Server(BrokerState.singleBroker(host, port)).run();
     }
 }
