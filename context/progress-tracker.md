@@ -293,3 +293,8 @@ Update this file after every meaningful implementation change.
   no build items and were skipped). Reference Kafka on 9093 was started for raw-frame
   probes and stopped again; castle ran on 9092 for the console-producer demo and was
   stopped with SIGTERM. `data/` holds the demo partition log (gitignored runtime state).
+- **25 Dec 2026 — deadline compressed to Sun 10 Jan 2027:** PLAN.md's "Compressed finish
+  schedule (26 Dec 2026 → 10 Jan 2027)" is the calendar — two rows a night (three on
+  Sat 9 Jan), no feature is cut. Nightly pipeline: Dumbledore builds 21:00 → Bellatrix
+  reviews, re-runs `mvn verify` at 23:30 and, on APPROVE, commits and pushes to
+  `origin master`. Catch-up push: `84c9d01`.
