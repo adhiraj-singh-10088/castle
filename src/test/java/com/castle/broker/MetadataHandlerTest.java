@@ -4,8 +4,10 @@ import com.castle.protocol.ByteReader;
 import com.castle.protocol.ByteWriter;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.ByteBuffer;
+import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -19,6 +21,13 @@ import static org.junit.jupiter.api.Assertions.assertNull;
  * <p>Run with: {@code mvn -q -Dtest=MetadataHandlerTest test}
  */
 class MetadataHandlerTest {
+
+    @TempDir
+    Path tmp;
+
+    private BrokerState state() {
+        return BrokerState.singleBroker("127.0.0.1", 9092, tmp);
+    }
 
     private static ByteBuffer requestV8(List<String> topics, boolean allowAutoCreate) {
         ByteWriter w = new ByteWriter();
@@ -44,7 +53,7 @@ class MetadataHandlerTest {
     @Test
     @DisplayName("answers with one broker, the cluster id and a controller — then no topics")
     void answersWithBrokerClusterAndController() {
-        BrokerState state = BrokerState.singleBroker("127.0.0.1", 9092);
+        BrokerState state = state();
 
         ByteReader r = new ByteReader(ByteBuffer.wrap(
                 MetadataHandler.handle((short) 8, requestV8(List.of(), false), state)));
@@ -64,7 +73,7 @@ class MetadataHandlerTest {
     @Test
     @DisplayName("a missing topic comes back as error 3 with zero partitions")
     void unknownTopicIsError3() {
-        BrokerState state = BrokerState.singleBroker("127.0.0.1", 9092);
+        BrokerState state = state();
 
         ByteReader r = new ByteReader(ByteBuffer.wrap(
                 MetadataHandler.handle((short) 8, requestV8(List.of("missing"), false), state)));
@@ -88,7 +97,7 @@ class MetadataHandlerTest {
     @Test
     @DisplayName("allow_auto_topic_creation creates the topic with the default partition count")
     void autoCreateCreatesTopic() {
-        BrokerState state = BrokerState.singleBroker("127.0.0.1", 9092);
+        BrokerState state = state();
 
         byte[] body = MetadataHandler.handle((short) 8, requestV8(List.of("fresh"), true), state);
         assertNotNull(state.topics().get("fresh"));
@@ -127,7 +136,7 @@ class MetadataHandlerTest {
     @Test
     @DisplayName("a null topics array returns every topic, sorted by name")
     void nullTopicsReturnsAll() {
-        BrokerState state = BrokerState.singleBroker("127.0.0.1", 9092);
+        BrokerState state = state();
         state.topics().create("beta", 1);
         state.topics().create("alpha", 2);
 
@@ -151,7 +160,7 @@ class MetadataHandlerTest {
     @Test
     @DisplayName("v3 request has no auto-create flag, and its response has no epoch or offline replicas")
     void v3EncodingDiffersFromV8() {
-        BrokerState state = BrokerState.singleBroker("127.0.0.1", 9092);
+        BrokerState state = state();
         state.topics().create("alpha", 1);
 
         ByteWriter w = new ByteWriter();

@@ -2,7 +2,8 @@ package com.castle.broker;
 
 import com.castle.protocol.ByteReader;
 import com.castle.protocol.ByteWriter;
-import com.castle.protocol.ErrorCodes;
+import com.castle.protocol.ErrorCode;
+import com.castle.protocol.Responses;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -36,7 +37,7 @@ public final class MetadataHandler {
     private MetadataHandler() {
     }
 
-    private record TopicEntry(String name, TopicCatalog.Topic topic, short errorCode) {
+    private record TopicEntry(String name, TopicCatalog.Topic topic, ErrorCode errorCode) {
     }
 
     public static byte[] handle(short version, ByteBuffer body, BrokerState state) {
@@ -59,7 +60,7 @@ public final class MetadataHandler {
         List<TopicEntry> entries = new ArrayList<>();
         if (requested == null) {
             for (TopicCatalog.Topic topic : state.topics().all()) {
-                entries.add(new TopicEntry(topic.name(), topic, ErrorCodes.NONE));
+                entries.add(new TopicEntry(topic.name(), topic, ErrorCode.NONE));
             }
         } else {
             for (String name : requested) {
@@ -71,15 +72,13 @@ public final class MetadataHandler {
                     topic = state.topics().getOrCreate(name);
                 }
                 entries.add(topic == null
-                        ? new TopicEntry(name, null, ErrorCodes.UNKNOWN_TOPIC_OR_PARTITION)
-                        : new TopicEntry(name, topic, ErrorCodes.NONE));
+                        ? new TopicEntry(name, null, ErrorCode.UNKNOWN_TOPIC_OR_PARTITION)
+                        : new TopicEntry(name, topic, ErrorCode.NONE));
             }
         }
 
         ByteWriter w = new ByteWriter(256);
-        if (version >= 3) {
-            w.int32(0);                                  // throttle_time_ms
-        }
+        Responses.throttleTime(w, version, 3);
         w.int32(1);                                      // brokers: one — us
         w.int32(state.nodeId());
         w.string(state.host());
@@ -95,7 +94,7 @@ public final class MetadataHandler {
         }
         w.int32(entries.size());
         for (TopicEntry entry : entries) {
-            w.int16(entry.errorCode());
+            w.int16(entry.errorCode().wire());
             w.string(entry.name());
             if (version >= 1) {
                 w.bool(false);                           // is_internal
@@ -103,7 +102,7 @@ public final class MetadataHandler {
             int partitions = entry.topic() == null ? 0 : entry.topic().partitions();
             w.int32(partitions);
             for (int p = 0; p < partitions; p++) {
-                w.int16(ErrorCodes.NONE);                // partition error code
+                w.int16(ErrorCode.NONE.wire());          // partition error code
                 w.int32(p);                              // partition index
                 w.int32(state.nodeId());                 // leader
                 if (version >= 7) {

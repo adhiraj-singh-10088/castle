@@ -1,7 +1,8 @@
 package com.castle.broker;
 
 import com.castle.protocol.ByteWriter;
-import com.castle.protocol.ErrorCodes;
+import com.castle.protocol.ErrorCode;
+import com.castle.protocol.Responses;
 import com.castle.protocol.SupportedApis;
 
 /**
@@ -30,15 +31,18 @@ public final class ApiVersionsHandler {
     public static byte[] handle(short requestVersion) {
         ByteWriter w = new ByteWriter();
         if (requestVersion < 0 || requestVersion > MAX_VERSION) {
-            w.int16(ErrorCodes.UNSUPPORTED_VERSION);
+            // The handshake fallback, from KafkaApis.handleApiVersionsRequest: an ApiVersions
+            // version the broker does not speak gets UNSUPPORTED_VERSION in a v0-format body
+            // (no throttle field — the client reads this body at v0 rules) plus the api list,
+            // so the client can retry down. ApiVersions is the one API that never closes the
+            // connection on a bad version: the client cannot negotiate until it gets this.
+            w.int16(ErrorCode.UNSUPPORTED_VERSION.wire());
             writeApiList(w);
             return w.toByteArray();
         }
-        w.int16(ErrorCodes.NONE);
+        w.int16(ErrorCode.NONE.wire());
         writeApiList(w);
-        if (requestVersion >= 1) {
-            w.int32(0);     // throttle_time_ms: this broker never throttles
-        }
+        Responses.throttleTime(w, requestVersion, 1);
         return w.toByteArray();
     }
 

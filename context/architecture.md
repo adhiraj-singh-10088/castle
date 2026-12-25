@@ -24,7 +24,7 @@
 
 ## Storage Model
 
-- **Log segments (files on disk)**: `<log.dir>/<topic>-<partition>/<baseOffset>.log`, containing raw record batches exactly as received. One directory per partition.
+- **Log segments (files on disk)**: `<log.dirs>/<topic>-<partition>/<baseOffset>.log`, containing raw record batches exactly as received. One directory per partition.
 - **Offset index (files on disk)**: `<baseOffset>.index`, 8-byte entries mapping offset to physical position, sparse (one entry per ~4 KB of log).
 - **In-memory metadata**: topic and partition definitions, leader and ISR assignment (from config), log start offset and log end offset per partition.
 - **In-memory group state**: members, generation, assignment blobs, heartbeats. Durable counterpart is the offsets log.

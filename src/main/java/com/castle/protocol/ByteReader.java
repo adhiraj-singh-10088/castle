@@ -54,6 +54,16 @@ public final class ByteReader {
         return buffer.getInt();
     }
 
+    /**
+     * Reads exactly {@code length} raw bytes — the payload of a length-prefixed
+     * field whose length the caller has already validated against {@link #remaining()}.
+     */
+    public byte[] bytes(int length) {
+        byte[] bytes = new byte[length];
+        buffer.get(bytes);
+        return bytes;
+    }
+
     /** Bytes left unread — should be 0 once a whole body has been consumed. */
     public int remaining() {
         return buffer.remaining();

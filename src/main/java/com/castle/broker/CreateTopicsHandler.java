@@ -2,7 +2,8 @@ package com.castle.broker;
 
 import com.castle.protocol.ByteReader;
 import com.castle.protocol.ByteWriter;
-import com.castle.protocol.ErrorCodes;
+import com.castle.protocol.ErrorCode;
+import com.castle.protocol.Responses;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -27,7 +28,7 @@ public final class CreateTopicsHandler {
     private record Requested(String name, int partitions, short replicationFactor) {
     }
 
-    private record Result(String name, short errorCode, String errorMessage) {
+    private record Result(String name, ErrorCode errorCode, String errorMessage) {
     }
 
     public static byte[] handle(short version, ByteBuffer body, BrokerState state) {
@@ -66,13 +67,11 @@ public final class CreateTopicsHandler {
         }
 
         ByteWriter w = new ByteWriter();
-        if (version >= 2) {
-            w.int32(0);                                  // throttle_time_ms
-        }
+        Responses.throttleTime(w, version, 2);
         w.int32(results.size());
         for (Result result : results) {
             w.string(result.name());
-            w.int16(result.errorCode());
+            w.int16(result.errorCode().wire());
             if (version >= 1) {
                 w.string(result.errorMessage());
             }
@@ -82,15 +81,15 @@ public final class CreateTopicsHandler {
 
     private static Result create(BrokerState state, Requested topic, boolean validateOnly) {
         if (state.topics().get(topic.name()) != null) {
-            return new Result(topic.name(), ErrorCodes.TOPIC_ALREADY_EXISTS,
+            return new Result(topic.name(), ErrorCode.TOPIC_ALREADY_EXISTS,
                     "Topic '" + topic.name() + "' already exists.");
         }
         if (topic.partitions() == 0 || topic.partitions() < -1) {
-            return new Result(topic.name(), ErrorCodes.INVALID_PARTITIONS,
+            return new Result(topic.name(), ErrorCode.INVALID_PARTITIONS,
                     "Number of partitions must be larger than 0.");
         }
         if (topic.replicationFactor() != 1 && topic.replicationFactor() != -1) {
-            return new Result(topic.name(), ErrorCodes.INVALID_REPLICATION_FACTOR,
+            return new Result(topic.name(), ErrorCode.INVALID_REPLICATION_FACTOR,
                     "Replication factor must be 1 on this single-broker cluster.");
         }
         if (!validateOnly) {
@@ -99,6 +98,6 @@ public final class CreateTopicsHandler {
                     : topic.partitions();
             state.topics().create(topic.name(), partitions);
         }
-        return new Result(topic.name(), ErrorCodes.NONE, null);
+        return new Result(topic.name(), ErrorCode.NONE, null);
     }
 }

@@ -89,6 +89,17 @@ public final class ByteWriter {
         return int32(count);
     }
 
+    /**
+     * Raw bytes, no length prefix — the payload of a length-prefixed field whose
+     * length the caller wrote itself (Kafka's {@code bytes} / {@code records} fields).
+     */
+    public ByteWriter raw(byte[] bytes) {
+        ensure(bytes.length);
+        System.arraycopy(bytes, 0, buffer, position, bytes.length);
+        position += bytes.length;
+        return this;
+    }
+
     /** Bytes written so far — the length of {@link #toByteArray()}. */
     public int size() {
         return position;

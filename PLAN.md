@@ -2,10 +2,10 @@
 
 A Kafka-compatible, replicated message broker written from the wire protocol up in Java 21.
 
-**Window:** Tue 8 Dec 2026 → Mon 15 Feb 2027 (70 days)
+**Window:** Tue 8 Dec 2026 → **Sun 10 Jan 2027** (deadline compressed 25 Dec from Mon 15 Feb — every feature kept, more rows per night; see the "Compressed finish schedule" before Week 4)
 **Applications start:** Fri 15 Jan 2027 (background process, not a phase)
-**Total effort:** ~180h, scheduled to match your week — 18h/week, no day over its budget
-**Progress:** Week 1 complete (18 Dec, recovery block) — Checkpoint 1 green. Next: Week 2 codec discipline → Checkpoint 2.
+**Total effort:** original ~180h across 10 weeks; since 24 Dec Dumbledore builds the rows and Tom explains — the week tables remain the scope authority
+**Progress:** Week 1 done 18 Dec (Checkpoint 1). Week 2 + Week 3 done in the 24 Dec catch-up (Checkpoints 2 and 3 green). Week 4 Thu 31 Dec row (Produce) done 25 Dec. Next: the compressed schedule below.
 
 ---
 
@@ -33,37 +33,28 @@ Everything you write should fall out of that sentence. When it doesn't, you've m
 
 ## Your week, every week
 
-This plan is built around your actual availability, not a flat "2.5h/day". Every day has a fixed job, and **the job matches the energy that day can supply.**
+**Updated 24 Dec 2026 — merged walkthrough + study schedule.** The operating model changed: **Dumbledore implements** the build items of each PLAN.md row (daily 21:00 cron, `dumbledore` profile) and **Tom runs the daily 20–30 min walkthrough** over the diff and the digest in `docs/daily/YYYY-MM-DD.md`. Adhiraj no longer writes or studies the castle code; the row's *Work* and *Done when* columns are Dumbledore's queue, the reading/study items are dropped, and Adhiraj's hours go to CS:APP + Rust. The day budgets are unchanged (18 h/week, Tue→Mon weeks):
 
-| Day | Budget | Job |
-|---|---|---|
-| **Tue** | **1h** | **Small read only.** One schema, one doc section, or half an essay — never a chapter. 15 min of it goes to notes. |
-| **Wed** | **1h** | **Small read + probe.** 40 min reading on something narrow, 15 min poking the real broker on 9093. |
-| **Thu** | **4h** | **Read 1–1.5h first, then deep build.** Long-form lives here: a full chapter, a paper section, a spec. The reading feeds the code you write in the same block. |
-| **Fri** | **2h** | **Build continuation.** Second slice of Thursday. 30 min reading max. |
-| **Sat** | **4h** | **Read ~45m, then build + test.** Second long-form slot of the week. |
-| **Sun** | **4h** | **Integrate + demo.** End-to-end with the official client. Usually no new reading. |
-| **Mon** | **2h** | **Review + doc + buffer.** Write the week's `docs/` file, hit the checkpoint. No new reading. |
+| Day | Budget | Tom walkthrough | CS:APP | TRPL | rustlings | Lab / project |
+|---|---|---|---|---|---|---|
+| **Mon** | **2h** | 20m | 1h40 | — | — | — |
+| **Tue** | **1h** | 20m | 40m | — | — | — |
+| **Wed** | **1h** | 20m | 40m | — | — | — |
+| **Thu** | **4h** | 30m | 2h | — | — | 1h30 |
+| **Fri** | **2h** | 20m | — | 50m | 50m | — |
+| **Sat** | **4h** | 30m | — | 1h | 1h | 1h30 |
+| **Sun** | **4h** | 30m | — | 1h | 1h | 1h30 |
+| **Total** | **18h** | **2h50m** | **5h** | **2h50m** | **2h50m** | **4h30m** |
 
-**18h/week × 10 weeks = 180h.** Every day carries its own link in the **Learning resources** column. The 1-hour days hold only small items — one schema, one doc section, half an essay — because a dense chapter does not fit in an hour and pretending otherwise is how plans fail. The long-form reading sits at the front of the 4-hour blocks on Thursday and Saturday, where it feeds the code being written in the same sitting.
+**One subject a day; same weekly totals.** Mon–Thu are CS:APP days; Fri–Sun are Rust days (TRPL + rustlings). No day mixes the two, and the weekly totals are unchanged: CS:APP 5h, TRPL 2h50m, rustlings 2h50m, lab 4h30m, walkthrough 2h50m = 18h. The lab block belongs to the day's subject: Thu is the CS:APP lab (ported to Rust — Data Lab once ch. 2–3 is done, then Malloc Lab for `unsafe`, Shell Lab for processes/signals); Sat/Sun are Rust project time (the TRPL projects first — guessing game, minigrep).
 
-### Why this ordering works
+**Order inside a day:** walkthrough first (digest + diff, then questions), then the day's single subject, then the lab block on Thu/Sat/Sun.
 
-**Reading density is the constraint, not reading volume.** Dense systems prose — the Kafka paper, ch. 13, ch. 08 — runs about 4–6 pages an hour *with notes*, and slower than that if you stop to test yourself. So the schedule never assumes more than ~40 minutes of reading in a 1-hour day, and gives the long items 1–1.5h at the start of a 4-hour block.
-
-Three consequences, all deliberate:
-
-- **Wednesdays are the weakest slot**, so they carry a *narrow* read plus a probe, not a chapter. Probing the real broker for 15 minutes after reading beats another 20 minutes of prose.
-- **Long readings are split, not crammed.** Kreps' essay runs across Wed and Thu. ch. 13 runs across Tue, Wed and Thu. The split point is always a natural seam — a role section versus a lifecycle section, the first half of a talk versus the second.
-- **Harness time belongs in the build column.** Reading a paper and testing your understanding in a harness is 2–3 hours of *work*, not 30 minutes of reading. That work is scheduled as build, and it's the most valuable hour in the week.
-
-Everything else holds: reading tolerates fragmentation, debugging does not. The low-energy days supply the fragmented kinds of work.
+**Castle queue (Dumbledore's side):** the deadline was compressed to **Sun 10 Jan 2027** on 25 Dec — see the **Compressed finish schedule** before Week 4. Dumbledore works the rows listed for each night there (two a night, three on Sat 9 Jan; no feature cut); reading-only rows and career items (Applications, DSA prep) are skipped. Dumbledore does not commit — Bellatrix re-runs `mvn verify` at 23:30 and, on approval, commits and pushes to `origin master`.
 
 ### When a day collapses
 
-It will. The rule is: **shrink, don't shift.** If a day disappears, drop that day's lowest-priority item — never push work forward, because Monday is the buffer and it's already the review day.
-
-And if a read runs long — which it will, on ch. 01, ch. 03, ch. 08 and ch. 13 — stop at the seam and finish it on the next day's slot. Do not skip notes to recover time; the notes are what Thursday opens with.
+It will. The rule is: **shrink, don't shift.** If a day disappears, drop that day's lowest-priority block — the lab block goes first, then the CS:APP hour — never push work forward. The walkthrough and rustlings are the last to go.
 
 ---
 
@@ -183,7 +174,7 @@ Thesis: *a binary protocol is only maintainable if every field's read and write 
 | Sun 20 | 4 | Read + build | Read: JEP 444 + virtual threads guide (1h). Build: virtual thread per connection, per-connection ordering, graceful shutdown, structured request logging | 50 concurrent clients; correlation ids never crossed; one log line per request | [JEP 444](https://openjdk.org/jeps/444) + [virtual threads guide](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html) |
 | Mon 21 | 2 | Build + review | Integration harness: spin broker, run official client, assert (1h); `docs/01-protocol-codec.md` (1h); 25m JUnit skim first | `mvn verify` boots castle, an official client talks to it, tests pass | [JUnit 5](https://junit.org/junit5/docs/current/user-guide/) |
 
-**Checkpoint 2 (21 Dec):** `mvn verify` green — boots castle, an official client talks to it, tests pass.
+**Checkpoint 2 (21 Dec → met 24 Dec):** `mvn verify` green — boots castle, an official client talks to it, tests pass.
 
 ---
 
@@ -201,11 +192,40 @@ Thesis: *the broker never decodes a record it stores — it validates the header
 | Sun 27 | 4 | Read + build | Read: OSTEP File Journaling (1h). Build: fsync policy, position tracking, segment rolling by size (1h30); crash test — `kill -9` mid-write, restart, recover (1h30) | Restart after `kill -9`: no corruption, no phantom records | [OSTEP File Journaling](https://pages.cs.wisc.edu/~remzi/OSTEP/file-journaling.pdf) |
 | Mon 28 | 2 | Build + review | Truncate partial trailing batch on startup (1h); `docs/03-write-path.md` (1h); 30m UnifiedLog `recoverLogs` first | `kafka-dump-log.sh --print-data-log` parses your segment file | [`UnifiedLog.scala`](https://github.com/apache/kafka/blob/3.9/core/src/main/scala/kafka/log/UnifiedLog.scala) |
 
-**Checkpoint 3 (28 Dec):** `kafka-dump-log.sh --print-data-log` parses castle's segment file. Byte-level compatibility, proven by Kafka's own tool.
+**Checkpoint 3 (28 Dec → met 24 Dec):** `kafka-dump-log.sh --print-data-log` parses castle's segment file. Byte-level compatibility, proven by Kafka's own tool.
 
 ---
 
-# Week 4 · Tue 29 Dec – Mon 4 Jan — Produce, Fetch, and the official client
+## Compressed finish schedule (26 Dec 2026 → 10 Jan 2027)
+
+**Deadline moved in on 25 Dec: finish Sun 10 Jan 2027.** No feature is cut — every build row from Week 4 to Week 10 is kept and packed into the 16 nights from Sat 26 Dec to Sun 10 Jan: two rows a night, three on Sat 9 Jan. The week tables below remain the scope authority for what each row is; the `Day` column keeps the original plan date as the row's **name** (not a date), and **this table is the calendar**. Dumbledore builds the rows in this order each 21:00 night.
+
+| Night | Rows (PLAN row names) | Checkpoint |
+|---|---|---|
+| Sat 26 Dec | W4 **Fri 1 Jan** (Fetch v4–11) · W4 **Sat 2 Jan** (ListOffsets + zero-copy) | |
+| Sun 27 Dec | W4 **Sun 3 Jan** (100k produce→consume) · W4 **Mon 4 Jan** (docs/04-read-path + CI) | **Checkpoint 4** |
+| Mon 28 Dec | W5 **Thu 7 Jan** (FindCoordinator + JoinGroup) · W5 **Fri 8 Jan** (SyncGroup) | |
+| Tue 29 Dec | W5 **Sat 9 Jan** (Heartbeat, LeaveGroup, expiry) · W5 **Sun 10 Jan** (two consumers, kill one) | **Checkpoint 5** |
+| Wed 30 Dec | W5 **Mon 11 Jan** (docs/05-rebalance) · W6 **Thu 14 Jan** (OffsetCommit + OffsetFetch) | |
+| Thu 31 Dec | W6 **Fri 15 Jan** (JUnit state-machine tests) · W6 **Sat 16 Jan** (harden) | **Checkpoint 6** |
+| Fri 1 Jan | W6 **Sun 17 Jan** (README v1) · W6 **Mon 18 Jan** (docs update) | |
+| Sat 2 Jan | W7 **Thu 21 Jan** (multi-broker + Metadata) · W7 **Fri 22 Jan** (follower fetcher) | |
+| Sun 3 Jan | W7 **Sat 23 Jan** (ISR tracking) · W7 **Sun 24 Jan** (acks=all groundwork) | **Checkpoint 7** |
+| Mon 4 Jan | W7 **Mon 25 Jan** (docs/06-replication) · W8 **Thu 28 Jan** (truncate-to-HW + min ISR) | |
+| Tue 5 Jan | W8 **Fri 29 Jan** (failover drill) · W8 **Sat 30 Jan** (fault injection) | **Checkpoint 8** |
+| Wed 6 Jan | W8 **Sun 31 Jan** (replica check + README replication) · W8 **Mon 1 Feb** (failover semantics doc) | |
+| Thu 7 Jan | W9 **Thu 4 Feb** (benchmark harness) · W9 **Fri 5 Feb** (latency table) | |
+| Fri 8 Jan | W9 **Sat 6 Feb** (failure curve) · W9 **Sun 7 Feb** (Dockerize) | |
+| Sat 9 Jan | W9 **Mon 8 Feb** (README numbers) · W10 **Wed 10 Feb** (architecture diagram) · W10 **Thu 11 Feb** (final chaos pass) | **Checkpoint 9** |
+| Sun 10 Jan | W10 **Fri 12 Feb** (resume bullet + GitHub meta) · W10 **Mon 15 Feb** (tag v1.0) | **Done** |
+
+**Not in Dumbledore's night queue (Adhiraj's own):** the 3-minute demo recording (W10 Tue 9), the interview rehearsal (W10 Sat 13), and every applications / DSA item (in W6 Fri 15, W6 Mon 18, W7 Mon 25, W8 Mon 1 Feb, W9 Mon 8, W10 Sun 14). The two-consumer demo video mentioned in W6 Sun 17 is yours too — Dumbledore writes the README.
+
+**Daily publish:** Dumbledore builds 21:00 → Bellatrix reviews and re-runs `mvn verify` at 23:30 → on approval she commits and pushes to `origin master`.
+
+---
+
+# Week 4 — Produce, Fetch, and the official client
 
 Thesis: *interoperability is the product. Until the official client works, nothing else counts.*
 
@@ -219,11 +239,11 @@ Thesis: *interoperability is the product. Until the official client works, nothi
 | Sun 3 | 4 | Integrate | 100k message produce→consume test, order verified; fix whatever the official client exposes. No new reading | Test green end to end | No new reading — the client is the oracle |
 | Mon 4 | 2 | Build + review | `docs/04-read-path.md` (1h); CI wiring so `mvn verify` runs on push (1h) | Green CI badge; this is your **earliest resume-ready date** | No new reading — write up your own results |
 
-**Checkpoint 4 (4 Jan):** official producer and consumer work end to end, 100k messages, order preserved. **Earliest resume-ready date.** If applications need to start early, start here.
+**Checkpoint 4 (27 Dec):** official producer and consumer work end to end, 100k messages, order preserved. **Earliest resume-ready date.** If applications need to start early, start here.
 
 ---
 
-# Week 5 · Tue 5 – Mon 11 Jan — Consumer groups I: the membership machine
+# Week 5 — Consumer groups I: the membership machine
 
 Thesis: *the broker does not assign partitions. It runs a membership state machine and relays an opaque blob chosen by the client-side leader.* The chapter is split across both 1-hour days, on purpose — this is where people implement without understanding and then can't debug a rebalance.
 
@@ -237,11 +257,11 @@ Thesis: *the broker does not assign partitions. It runs a membership state machi
 | Sun 10 | 4 | Integrate | Two consumers, four partitions, kill one — watch reassignment and fix what breaks. No new reading | Reassignment observed, no partition double-assigned | No new reading — read your own broker's log |
 | Mon 11 | 2 | Review | `docs/05-rebalance.md` (1h); buffer (1h) — narrate a rebalance end to end, unprompted | You can narrate a rebalance end to end | No new reading — write the week up from your notes |
 
-**Checkpoint 5 (11 Jan):** one official consumer holds partitions and survives 60 seconds of polling without eviction.
+**Checkpoint 5 (29 Dec):** one official consumer holds partitions and survives 60 seconds of polling without eviction.
 
 ---
 
-# Week 6 · Tue 12 – Mon 18 Jan — Consumer groups II, and applications start
+# Week 6 — Consumer groups II, and applications start
 
 Applications begin **Fri 15 Jan**. From this week the application slot occupies part of Friday — it is a background process, not a phase.
 
@@ -255,11 +275,11 @@ Applications begin **Fri 15 Jan**. From this week the application slot occupies 
 | Sun 17 | 4 | Demo | README v1: what it is, how to run, what works (2h) · **record the two-consumer demo video (2h)**. No new reading | Runable from the README in 5 minutes; video exists | No new reading |
 | Mon 18 | 2 | Review | Applications: 5 more (10 total) · `docs` update. No new reading | 10 sent, tracked in a sheet | No new reading |
 
-**Checkpoint 6 (18 Jan):** two official consumers share partitions, survive one being killed, resume from committed offsets. **This is the demo that lands in interviews.**
+**Checkpoint 6 (31 Dec):** two official consumers share partitions, survive one being killed, resume from committed offsets. **This is the demo that lands in interviews.**
 
 ---
 
-# Week 7 · Tue 19 – Mon 25 Jan — Replication I: the multi-broker model
+# Week 7 — Replication I: the multi-broker model
 
 Thesis: *a follower is just a consumer with a broker id. Replication is the same Fetch API with `replica_id` set.*
 
@@ -275,11 +295,11 @@ Thesis: *a follower is just a consumer with a broker id. Replication is the same
 | Sun 24 | 4 | Build | acks=all groundwork: hold the response until HW passes the record; verify with `kafka-log-dirs.sh` and `kafka-get-offsets.sh`. No new reading | Both tools report sane values for all three brokers | No new reading |
 | Mon 25 | 2 | Review | Applications: 8 (18 total) · `docs/06-replication.md` with the HW-vs-LEO diagram | The HW-vs-LEO diagram is correct and drawn from memory | No new reading |
 
-**Checkpoint 7 (25 Jan):** three brokers, one partition with two replicas, follower's LEO tracks the leader under load.
+**Checkpoint 7 (3 Jan):** three brokers, one partition with two replicas, follower's LEO tracks the leader under load.
 
 ---
 
-# Week 8 · Tue 26 Jan – Mon 1 Feb — Replication II: durability and failover
+# Week 8 — Replication II: durability and failover
 
 Thesis: *acks=all is a promise about the high watermark, and the high watermark is a promise about the ISR.*
 
@@ -293,11 +313,11 @@ Thesis: *acks=all is a promise about the high watermark, and the high watermark 
 | Sun 31 | 4 | Integrate | Replica consistency check across brokers (`kafka-replica-verification.sh` or a script) + README replication section. No new reading | Offsets and bytes identical across replicas | No new reading |
 | Mon 1 Feb | 2 | Review | Applications: 8 (26 total) · doc the failover semantics honestly, including what *can* be lost | Unacknowledged tail loss is documented, not hidden | No new reading |
 
-**Checkpoint 8 (1 Feb):** kill the leader under acks=all load, promote, verify no acknowledged record is lost. The paragraph that makes this a distributed-systems project instead of a log implementation.
+**Checkpoint 8 (5 Jan):** kill the leader under acks=all load, promote, verify no acknowledged record is lost. The paragraph that makes this a distributed-systems project instead of a log implementation.
 
 ---
 
-# Week 9 · Tue 2 – Mon 8 Feb — Evidence: numbers under failure
+# Week 9 — Evidence: numbers under failure
 
 No new features. This week produces the graphs and tables for the README, and it's the week most people skip.
 
@@ -311,11 +331,11 @@ No new features. This week produces the graphs and tables for the README, and it
 | Sun 7 | 4 | Build | Dockerize: Dockerfile + compose with 3 brokers and a healthcheck; 30m on the references | `docker compose up` gives a working cluster on a clean machine | [Dockerfile reference](https://docs.docker.com/reference/dockerfile/) + [Compose reference](https://docs.docker.com/reference/compose-file/) |
 | Mon 8 | 2 | Review | README: coverage matrix, benchmark tables, failure graph, design decisions, limitations · applications: 10 (36 total) | Every claim has a number, a test, or a tool output behind it | No new reading — write from your own results |
 
-**Checkpoint 9 (8 Feb):** a stranger reads the README and believes the numbers, because every one has a command next to it.
+**Checkpoint 9 (9 Jan):** a stranger reads the README and believes the numbers, because every one has a command next to it.
 
 ---
 
-# Week 10 · Tue 9 – Mon 15 Feb — Close out and switch modes
+# Week 10 — Close out and switch modes
 
 | Day | Hrs | Job | Work | Done when | Learning resources |
 |---|---|---|---|---|---|
@@ -332,6 +352,8 @@ No new features. This week produces the graphs and tables for the README, and it
 ---
 
 ## Hours
+
+*(Original human-hours plan — kept for reference; Dumbledore's nightly queue is the compressed schedule.)*
 
 | Week | Tue 1 | Wed 1 | Thu 4 | Fri 2 | Sat 4 | Sun 4 | Mon 2 | Total |
 |---|---|---|---|---|---|---|---|---|
@@ -381,17 +403,19 @@ Every day's link is in its row above. This table is the same material with hones
 
 | # | Date | Test | If you fail it |
 |---|---|---|---|
-| 1 | 14 Dec | `kafka-topics.sh --list` against castle | Stop. Do not start storage until this passes. |
-| 2 | 21 Dec | `mvn verify` green with official client | Cut scope: drop CreateTopics, hardcode topics in config |
-| 3 | 28 Dec | `kafka-dump-log.sh` parses your segments | Non-negotiable. Fix the format, not the plan. |
-| 4 | 4 Jan | 100k produce→consume, order preserved | **Earliest resume-ready date.** Start applications here if needed. |
-| 5 | 11 Jan | One consumer stable for 60s | Drop group support; ship produce+fetch and say so |
-| 6 | 18 Jan | Two consumers share, one dies, both resume | Drop cooperative rebalancing; eager only |
-| 7 | 25 Jan | Follower LEO tracks leader | Fall back to single broker + written replication design doc |
-| 8 | 1 Feb | Leader killed under acks=all, no acknowledged loss | Same fallback. Honest and weaker, still fine. |
-| 9 | 8 Feb | README numbers reproducible from committed commands | Re-run; if still not reproducible, publish what you have and say so |
+| 1 | 14 Dec ✓ | `kafka-topics.sh --list` against castle | Stop. Do not start storage until this passes. |
+| 2 | 24 Dec ✓ | `mvn verify` green with official client | Cut scope: drop CreateTopics, hardcode topics in config |
+| 3 | 24 Dec ✓ | `kafka-dump-log.sh` parses your segments | Non-negotiable. Fix the format, not the plan. |
+| 4 | 27 Dec | 100k produce→consume, order preserved | **Earliest resume-ready date.** Start applications here if needed. |
+| 5 | 29 Dec | One consumer stable for 60s | Drop group support; ship produce+fetch and say so |
+| 6 | 31 Dec | Two consumers share, one dies, both resume | Drop cooperative rebalancing; eager only |
+| 7 | 3 Jan | Follower LEO tracks leader | Fall back to single broker + written replication design doc |
+| 8 | 5 Jan | Leader killed under acks=all, no acknowledged loss | Same fallback. Honest and weaker, still fine. |
+| 9 | 9 Jan | README numbers reproducible from committed commands | Re-run; if still not reproducible, publish what you have and say so |
 
-## Cut order, decided in advance
+**No cuts on the compressed calendar (25 Dec):** the "If you fail it" column is from the original 10-week plan and is suspended — the deadline was moved in by packing rows per night, not by cutting features.
+
+## Cut order, decided in advance (suspended 25 Dec 2026 — the compressed calendar cuts no features)
 
 1. Segment rolling by time (keep size only)
 2. Cooperative rebalancing (eager only)

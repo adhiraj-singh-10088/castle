@@ -4,8 +4,10 @@ import com.castle.protocol.ByteReader;
 import com.castle.protocol.ByteWriter;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.ByteBuffer;
+import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -17,6 +19,13 @@ import static org.junit.jupiter.api.Assertions.assertNull;
  * <p>Run with: {@code mvn -q -Dtest=CreateTopicsHandlerTest test}
  */
 class CreateTopicsHandlerTest {
+
+    @TempDir
+    Path tmp;
+
+    private BrokerState state() {
+        return BrokerState.singleBroker("127.0.0.1", 9092, tmp);
+    }
 
     private static ByteBuffer requestV4(String name, int partitions, short replicationFactor,
                                         boolean validateOnly) {
@@ -35,7 +44,7 @@ class CreateTopicsHandlerTest {
     @Test
     @DisplayName("creates the topic with the requested partition count")
     void createsTopic() {
-        BrokerState state = BrokerState.singleBroker("127.0.0.1", 9092);
+        BrokerState state = state();
 
         ByteReader r = new ByteReader(ByteBuffer.wrap(CreateTopicsHandler.handle(
                 (short) 4, requestV4("demo", 3, (short) 1, false), state)));
@@ -54,7 +63,7 @@ class CreateTopicsHandlerTest {
     @Test
     @DisplayName("a duplicate name gets error 36 with a message")
     void duplicateIsError36() {
-        BrokerState state = BrokerState.singleBroker("127.0.0.1", 9092);
+        BrokerState state = state();
         state.topics().create("demo", 1);
 
         ByteReader r = new ByteReader(ByteBuffer.wrap(CreateTopicsHandler.handle(
@@ -69,7 +78,7 @@ class CreateTopicsHandlerTest {
     @Test
     @DisplayName("validate_only answers NONE but does not create anything")
     void validateOnlyDoesNotCreate() {
-        BrokerState state = BrokerState.singleBroker("127.0.0.1", 9092);
+        BrokerState state = state();
 
         ByteReader r = new ByteReader(ByteBuffer.wrap(CreateTopicsHandler.handle(
                 (short) 4, requestV4("ghost", 1, (short) 1, true), state)));
@@ -84,7 +93,7 @@ class CreateTopicsHandlerTest {
     @Test
     @DisplayName("replication factor 2 is refused on a single-broker cluster")
     void badReplicationFactorIsError38() {
-        BrokerState state = BrokerState.singleBroker("127.0.0.1", 9092);
+        BrokerState state = state();
 
         ByteReader r = new ByteReader(ByteBuffer.wrap(CreateTopicsHandler.handle(
                 (short) 4, requestV4("wide", 1, (short) 2, false), state)));
