@@ -14,9 +14,9 @@
 
 ## System Boundaries
 
-- `src/main/java/com/castle/protocol/` — wire encoding and decoding: primitive readers and writers, request and response types, API keys, error codes. Owns the byte layout and nothing else.
-- `src/main/java/com/castle/network/` — server socket, connection lifecycle, framing, per-connection request ordering, dispatch. Knows about bytes, not about topics.
-- `src/main/java/com/castle/storage/` — `LogSegment`, offset index, append, read, fsync, recovery. Owns the on-disk format; knows nothing about the network.
+- `src/main/java/com/castle/protocol/` — wire encoding and decoding: primitive readers and writers, request and response types, API keys, error codes, plus `ResponseBody` (a response as ordered byte and file parts). Owns the byte layout and nothing else.
+- `src/main/java/com/castle/network/` — socket server, connection lifecycle, framing, per-connection request ordering, dispatch. Knows about bytes, not about topics. Connections are `SocketChannel`s so `ResponseFrame` can write file parts with `FileChannel.transferTo` (zero-copy fetch).
+- `src/main/java/com/castle/storage/` — `LogSegment`, offset index, append, read, fsync, recovery. Owns the on-disk format; knows nothing about the network. `PartitionLog.readRange` returns complete batches as file slices (`LogRange`) for the fetch path.
 - `src/main/java/com/castle/broker/` — request handlers, topic and partition metadata, group coordinator, offset manager. Owns policy, delegates bytes to protocol and disk to storage.
 - `src/main/java/com/castle/replica/` — follower fetchers, ISR tracking, high watermark. Owns replication state; reads from storage and metadata.
 - `src/test/java/com/castle/` — golden-byte fixtures captured from the reference broker, plus integration tests driving the official client.
@@ -46,3 +46,4 @@
 4. A consumer can never read past the high watermark; the high watermark can never exceed the log end offset.
 5. Every byte written to the network is produced by the protocol package — no handler constructs wire bytes inline.
 6. The `kafka-clients` dependency must never appear in the main source set. Only `src/test` may reference it.
+7. Fetch record bytes are file slices from the segment log, sent with `FileChannel.transferTo`; record bytes never pass through the heap on the read path, and the socket write happens outside the partition monitor.

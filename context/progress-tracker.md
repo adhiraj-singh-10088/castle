@@ -4,16 +4,21 @@ Update this file after every meaningful implementation change.
 
 ## Current Phase
 
-- Phase 1 — **Week 4 started (row Thu 31 Dec built in the 25 Dec 21:00 cron)**:
-  the produce path is live — Produce v3–8 with acks 0/1/all, InitProducerId v0–1, the
-  delayed-response mechanism behind acks=all, partition logs on disk under `log.dirs`
-  with a per-partition monitor. Week 3 (rows Thu 24 → Mon 28 Dec) was built in the 24 Dec
-  catch-up and **Checkpoint 3 is green**. Next: Week 4 Fri 1 Jan — Fetch v4–11.
+- Phase 1 — **Week 4 rows Sun 3 Jan (100k produce→consume) and Mon 4 Jan (docs/04-read-path
+  + CI) built in the 27 Dec 21:00 cron**: **Checkpoint 4 is green** — the official
+  producer and consumer work end to end, 100,000 records, order preserved
+  (`EndToEnd100kIT` green in `mvn verify`; CLI console producer→consumer 100,000 lines in
+  ~6 s total). `docs/04-read-path.md` is written and CI is wired
+  (`.github/workflows/ci.yml` + a minimal README with the badge — the badge turns green
+  after Bellatrix's push). Also fixed the 26 Dec review blocker: timed-out delayed fetch
+  watchers now leave the watch list. Next: Mon 28 Dec night — W5 Thu 7 Jan (FindCoordinator
+  + JoinGroup) + W5 Fri 8 Jan (SyncGroup).
 
 ## Current Goal
 
-- Week 4 (Tue 29 Dec – Mon 4 Jan): Produce, Fetch, and the official client — **Checkpoint 4**:
-  official producer and consumer work end to end, 100k messages, order preserved.
+- Week 5 (Tue 5 – Mon 11 Jan): consumer groups I, the membership machine — FindCoordinator,
+  JoinGroup, SyncGroup, Heartbeat, LeaveGroup, session expiry — and the two-consumer
+  kill test (**Checkpoint 5**). Week 4's Checkpoint 4 was met on 27 Dec.
 
 ## Completed
 
@@ -216,25 +221,203 @@ Update this file after every meaningful implementation change.
   - Review-round-3 follow-ups: (a) closed 24 Dec; (b) closed (keyed-record test); (c)
     superseded; (d) closed (fsync policy in the startup banner). All four closed.
 
+## Completed (Week 4 — rows Fri 1 Jan + Sat 2 Jan built 26 Dec 21:00 cron)
+
+- **Fri 1 Jan — Fetch v4–11** —
+  - `broker/FetchHandler` + `broker/FetchReply` (Answer / Delayed): parses v4–11 in schema order
+    (replica_id, max_wait_ms, min_bytes, max_bytes, isolation_level, session_id/session_epoch
+    v7+, topics with current_leader_epoch v9+ / log_start_offset v5+ / partition_max_bytes,
+    forgotten_topics_data v7+, rack_id v11+). Response per partition: index, error, high_watermark
+    = LEO, last_stable_offset = LEO, log_start_offset (v5+), aborted_transactions (v4+; -1 null,
+    0 empty for unknown topic per 9093 probe), preferred_read_replica -1 (v11+), records field.
+    Top-level error_code + **session_id 0** (v7+) — fetch sessions are out of scope, the client
+    accepts 0 as "no session" and keeps sending full requests. Unknown topic/partition → 3;
+    offset below log start or past LEO → **OFFSET_OUT_OF_RANGE (1)**; fetch at LEO → error 0 with
+    empty records (length 0). Error shapes pinned to reference Kafka 3.9 raw-frame probes
+    (26 Dec): unknown topic aborted_transactions count 0; out-of-range -1; hw/lso/start -1.
+  - Delayed fetch: when `min_bytes` unmet and `max_wait_ms > 0`, the answer is a
+    `DelayedResponse` on the same watch list as acks=all (condition re-checked on every append
+    to the requested partitions, deadline returns the current snapshot). Already-available data
+    completes at registration; error-only requests answer immediately.
+  - Records are returned whole batches starting at the batch containing `fetch_offset` (the
+    consumer filters records before its offset, like Kafka); `max_bytes` caps extra batches but
+    the first batch is always returned (`partition_max_bytes` and request `max_bytes` budget).
+  - `protocol/ErrorCode`: +`OFFSET_OUT_OF_RANGE(1, false)` (flag pinned via kafka-clients).
+  - Tests: `FetchHandlerTest` 14 (all versions 4–11 parse with their field windows, HW/LSO/LEO,
+    error shapes, whole-batch-at-middle-offset, max_bytes progress, delayed wake-on-append and
+    timeout, session ignored); `ConsumerIT` 4 (official KafkaConsumer: assign+seek 0 reads 200
+    in order, seekToBeginning via ListOffsets earliest, seekToEnd via ListOffsets latest then
+    new records, tiny max.partition.fetch.bytes pages through 100 records).
+- **Sat 2 Jan — ListOffsets v1–5 + zero-copy fetch** —
+  - `broker/ListOffsetsHandler`: v1–5; request replica_id, isolation_level (v2+), topics/
+    partitions (partition_index, current_leader_epoch v4+, timestamp). Response throttle_time_ms
+    (v2+), topic/partitions (index, error_code, timestamp, offset, leader_epoch v4+).
+    timestamp -2 = EARLIEST → firstOffset; -1 = LATEST → nextOffset; response timestamp -1,
+    leader_epoch 0; unknown topic/partition → 3 with -1/-1/-1; timestamp ≥ 0 is the documented
+    stub (error 0, offset/timestamp -1) — only earliest/latest are in this row. Probed against
+    9093 on 26 Dec (exact field values pinned in `ListOffsetsHandlerTest` 9/9).
+  - Zero-copy read path: `record/RecordBatch.readSummary` parses the 61-byte header only (no
+    record bytes, no whole-batch array); `LogSegment.positionOf` / `summaryAt` locate the batch
+    at an offset from the sparse index + header walk; `storage/LogRange` + `PartitionLog.readRange`
+    return complete batches as **file slices** (channel, position, length) coalesced per segment,
+    capped by maxBytes/HW, under the partition monitor; `protocol/ResponseBody` is an ordered
+    list of byte parts and file parts (`FileChannel.transferTo` → `sendfile(2)` on Linux);
+    `ResponseFrame` writes to a channel; `network/Server` accepts on `ServerSocketChannel` and
+    serves each connection on a blocking `SocketChannel` (request reading still via
+    `Channels.newInputStream`). `ResponseBody.toByteArray()` exists for tests only.
+  - `DelayedResponse` now carries `ResponseBody` (Produce wraps its bytes body); `ProduceReply`
+    unchanged. `Server` dispatch adds Fetch (key 1) and ListOffsets (key 2).
+  - `RequestLog` serialises whole lines on a static `ReentrantLock`: synchronous `System.out`
+    monitor contention from many virtual threads pins carriers (surefire's forwarding stream
+    exposed it as a ~1-in-4 hang of `ConcurrencyIT`; 20/20 green after the lock, all ITs green).
+  - Tests: `LogRangeTest` 5 (middle offset, maxBytes first-batch rule, HW cap, per-segment
+    slices across a roll, empty/error bounds); `FetchThroughputBenchmark` (manual, not a surefire
+    test): 128 MB loopback file — transferTo 2,511 MB/s vs heap copy 1,256 MB/s = **2.00×**.
+  - Verification: `mvn -B clean verify` → **BUILD SUCCESS, 129 unit + 12 IT green** (13.9 s),
+    `-Xlint:all -Werror` clean.
+  - Done-when CLI demo (castle on 9092, topic `castle-fetch-demo`, 1,000 records): console
+    consumer `--partition 0 --offset 0` → 1,000 lines "Processed a total of 1000 messages";
+    `--partition 0 --from-beginning` → same 1,000; default-latest consumer started before a
+    fresh 5-record produce printed only `late-1..late-5` ("Processed a total of 5 messages");
+    `kafka-get-offsets.sh` → `castle-fetch-demo:0:1000`. Request log: ApiVersions v4→v2,
+    Metadata v8, **ListOffsets v5** 3×, **Fetch v11** 20×, Produce v8, InitProducerId v1.
+
+## Completed (Week 4 — rows Sun 3 Jan + Mon 4 Jan built 27 Dec 21:00 cron)
+
+- **26 Dec review blocker fixed (Bellatrix: REQUEST CHANGES) — delayed watcher leak** —
+  - `broker/DelayedResponse.whenDone(Runnable)`: the future's completion hook; runs once
+    when the body completes, whether the condition was met or the deadline expired.
+  - `broker/DelayedOperations.watch` registers `response.whenDone(() -> unwatch(key,
+    response))`, so every completed wait removes itself from the watch list — an idle
+    consumer's empty polls no longer accumulate (was one watcher + the captured request
+    per empty poll, per partition, until the next append).
+  - `DelayedOperations.watcherCount()` package-private test accessor;
+    `DelayedOperationsTest` 4/4 green (`timedOutResponsesLeaveTheWatchListWithoutAnAppend`,
+    plus count assertions on the append path and immediate completion).
+  - Review NITs folded in: the tautological `preferredReadReplica` assertion in
+    `FetchHandlerTest` is now a plain expectation; `protocol/ChannelWrites` is public and
+    `ResponseFrame` uses it (the duplicate `writeFully` copy is gone).
+
+- **Sun 3 Jan — 100k message produce→consume, order verified** —
+  - `EndToEnd100kIT` (1 test, failsafe): official `KafkaProducer` (default idempotent)
+    sends 100,000 records on one partition with a callback per record — every send
+    acknowledged, log end offset exactly 100,000; the official `KafkaConsumer`
+    (`assign()` + `seek(0)`) reads all 100,000 in order, asserting offset == position,
+    `key-i`, `value-i` per record, and that nothing follows the last. Passes in ~1.3 s
+    inside `mvn verify`; nothing the official client exposed at this scale needed a fix.
+  - CLI proof (castle live on 9092, scratch log dir, topic `castle-100k-demo`):
+    `seq 1 100000 | kafka-console-producer.sh` → exit 0 in 3.0 s (request log: 1
+    InitProducerId v1, 79 Produce v8 requests); `kafka-console-consumer.sh --partition 0
+    --from-beginning --max-messages 100000` → 100,000 lines in 2.8 s, `Processed a total
+    of 100000 messages`, line N == value N for every line (`awk`), Fetch v11 responses
+    of 1,048,202 and 240,612 bytes then a 78-byte empty poll at LEO (durMs=506).
+  - Observation recorded: the console consumer WITHOUT `--partition` uses the group
+    coordinator (`FindCoordinator v2`), which is Week 5's row — castle advertises the key
+    but has no handler yet and closes the connection on it (by design). CLI demos carry
+    `--partition 0` until Week 5.
+
+- **Mon 4 Jan — `docs/04-read-path.md` + CI wiring** —
+  - `docs/04-read-path.md`: the read path end to end (paragraph + ASCII diagram): Fetch
+    request → `PartitionLog.readRange` (TreeMap floor, sparse-index lookup + 61-byte
+    header walk, `LogRange` slices coalesced per segment) → `ResponseBody` (bytes +
+    file parts) → `FileChannel.transferTo`/`sendfile`; decisions defended (whole
+    batches/consumer filters, zero-copy + benchmark table, sessionless fetch, HW = LSO
+    = LEO, delayed fetch on the shared watch list with self-removing watchers,
+    ListOffsets earliest/latest, 9093-pinned error shapes); Checkpoint 4 proof and CLI
+    transcript. Benchmark re-run 27 Dec: transferTo 2,495 MB/s vs heap copy 1,293 MB/s
+    = 1.93× (128 MB loopback; earlier runs 2.00× / 1.94×).
+  - CI wiring: `.github/workflows/ci.yml` — on push to `master` and pull_request;
+    `ubuntu-latest`, `actions/checkout@v4`, `actions/setup-java@v4` (temurin 21, maven
+    cache), `mvn -B clean verify`; uploads surefire/failsafe reports on failure.
+    `README.md` minimal placeholder with the workflow badge
+    (`actions/workflows/ci.yml/badge.svg`). Badge goes green only after Bellatrix pushes
+    — the workflow runs the same command verified locally tonight.
+  - Verification: `mvn -B clean verify` → **BUILD SUCCESS, 130 unit + 13 IT green**
+    (15.3 s), `-Xlint:all -Werror` clean.
+  - **Checkpoint 4 GREEN** — official producer and consumer work end to end, 100k
+    messages, order preserved. Earliest resume-ready date.
+
 ## In Progress
 
-- Nothing in flight. Thu 31 Dec row built; next row Fri 1 Jan (Fetch v4–11).
+- Nothing in flight. Week 4 is closed and **Checkpoint 4 is green**; next night
+  (Mon 28 Dec) builds W5 Thu 7 Jan (FindCoordinator + JoinGroup) and W5 Fri 8 Jan
+  (SyncGroup).
+- Bellatrix's 26 Dec review blocker and its two NITs are fixed; the 26 Dec rows await
+  her re-review and push alongside tonight's work.
+- All four review-round-3 follow-ups are closed (see the Thu 31 Dec bullet above).
 
 ## Next Up
 
-- **Fri 1 Jan — Fetch v4–11** — `session_id=0`, high watermark = LEO; 30m on
-  `FetchRequest.json` fields first. Done when `kafka-console-consumer.sh --offset 0`
-  prints everything. Then Sat 2 Jan (ListOffsets v1–5 + zero-copy fetch), Sun 3 Jan
-  (100k produce→consume end-to-end), Mon 4 Jan (`docs/04-read-path.md` + CI wiring).
-- All four review-round-3 follow-ups are closed (see the Thu 31 Dec bullet above).
-- After Checkpoint 4: expand `docs/01-protocol-codec.md` and `docs/01-why-log-over-queue.md` into README prose (the numbering clash noted on 21 Dec suggests the design-chapter numbers may be renumbered before then).
+- **Mon 28 Dec — W5 Thu 7 Jan (FindCoordinator v0–2 + group registry; JoinGroup v0–5
+  state machine) + W5 Fri 8 Jan (SyncGroup v0–3 relay)**. Done when: one consumer joins,
+  gets a member id, generation 1, and the leader flag; assignment reaches the member
+  unchanged. The console consumer's group path (FindCoordinator v2) is the first thing
+  it exercises.
+- Then Tue 29 Dec — W5 Sat 9 Jan (Heartbeat, LeaveGroup, session expiry) + W5 Sun 10 Jan
+  (two consumers, kill one) → **Checkpoint 5**; Wed 30 Dec — W5 Mon 11 Jan
+  (docs/05-rebalance) + W6 Thu 14 Jan (OffsetCommit + OffsetFetch).
+- After Checkpoint 4: expand `docs/01-protocol-codec.md` and `docs/01-why-log-over-queue.md`
+  into README prose (the numbering clash noted on 21 Dec suggests the design-chapter numbers
+  may be renumbered before then).
 
 ## Open Questions
 
 - Whether the offsets log should be a real compacted topic or a plain append-only file with periodic rewrite. Decide before Week 6.
 - ~~Exact fsync default~~ **Resolved 27 Dec**: per batch, documented under Architecture Decisions and docs/03-write-path.md.
+- **Observed 26 Dec (not tonight's row):** raw comparing castle's stored batch against reference Kafka 3.9, the batch header's `partitionLeaderEpoch` bytes differ — castle stores the producer's `-1` verbatim, Kafka 3.9's copy shows `0`. Castle never rewrites this field (it owns only baseOffset); check whether any tooling or later replication row needs the leader epoch stamped on append.
 
 ## Architecture Decisions
+
+- **Fetch is sessionless: `session_id` is always 0** (resolved 26 Dec). KIP-227 fetch sessions are
+  an explicit cut (project-overview: "fetch sessions … out of scope"). A response with session_id
+  0 is the protocol's "no session" answer — the client clears its session state and keeps sending
+  full fetch requests (verified with the official KafkaConsumer and `ConsumerIT`). Any session_id
+  the client sends is read and ignored.
+
+- **High watermark = LEO and last_stable_offset = LEO** (26 Dec). One broker, no replicas, no
+  transactions: every stored batch is immediately committed and read-uncommitted and
+  read-committed see the same log. `high_watermark` and `last_stable_offset` in the Fetch response
+  are the partition's nextOffset; `log_start_offset` is its firstOffset. Week 7 replaces HW with
+  the real high watermark without changing the handler's shape.
+
+- **Fetch responses carry records as file slices, not heap copies (zero-copy send)** (resolved
+  26 Dec). `PartitionLog.readRange(offset, maxBytes, highWatermark)` returns a `LogRange`: the byte
+  count plus `Slice(channel, position, length)` runs coalesced per segment, computed under the
+  partition monitor with header-only scans (`RecordBatch.readSummary`). `FetchHandler` builds a
+  `protocol.ResponseBody` — byte parts for fields + file parts for records — and `ResponseFrame`
+  writes to a `WritableByteChannel`; `FileChannel.transferTo` to a blocking `SocketChannel` is
+  `sendfile(2)` on Linux, so the pages go file → socket without a user-space copy. This is why
+  `Server` moved from `Socket` streams to `ServerSocketChannel`/`SocketChannel` (request reads
+  still go through `Channels.newInputStream`). Measured on 26 Dec over loopback (128 MB, 3 runs):
+  2,511 MB/s transferTo vs 1,256 MB/s heap copy — 2.00× (`FetchThroughputBenchmark`). The missing
+  per-batch copy on the read path is the interview answer: zero-copy avoids both the kernel→user
+  copy and the user→kernel copy; the bytes never enter the JVM heap.
+
+- **Delayed fetch reuses the acks=all delayed-response mechanism** (26 Dec). When the requested
+  `min_bytes` is not yet available and `max_wait_ms > 0`, `FetchHandler` returns a `DelayedResponse`
+  whose condition is "any error, or total available bytes ≥ min_bytes", registered on the same
+  `DelayedOperations` watch list keyed by (topic, partition). Every append re-checks it; the
+  connection thread's bounded wait supplies the deadline, on which the timeout body is simply the
+  current snapshot (what is there, possibly empty). No second mechanism, no purger thread.
+
+- **Delayed responses remove themselves from the watch list when they complete** (27 Dec, review
+  fix). `DelayedResponse.whenDone(Runnable)` is a `CompletableFuture.whenComplete` hook;
+  `DelayedOperations.watch` registers `unwatch(key, response)` through it, so a response that
+  completes (condition met OR deadline expired) drops its watcher immediately. No purge sweep and
+  no leak from idle fetch polls: the watch list holds only live waits.
+
+- **ListOffsets answers earliest/latest only** (26 Dec). `-2` → firstOffset, `-1` → nextOffset,
+  response timestamp -1, leader_epoch 0 (v4+). A `timestamp >= 0` lookup returns the no-result
+  shape (error 0, timestamp -1, offset -1): timestamp search is not part of this row and no
+  client path in scope sends it (documented stub, not a guess). Error shape and version guards
+  pinned to reference Kafka 3.9 probes on 9093.
+
+- **Log lines serialise on a `ReentrantLock`, not `System.out`'s monitor** (26 Dec). Fifty
+  virtual-thread connections logging at once contended on `PrintStream`'s `synchronized` methods
+  (and, under surefire, a forwarding stream's extra lock); blocked virtual threads on monitor
+  acquisition pin carrier threads, which starved the pool and hung `ConcurrencyIT` about 1 run in
+  4. `ReentrantLock` parks (unmounts) the waiter, so `RequestLog` takes a static lock around each
+  complete line: one writer at a time, no pinning. 20/20 repeated `ConcurrencyIT` runs green.
 
 - **fsync per batch is the castle default** (resolved Sun 27 Dec). Every append is
   `FileChannel.force`ed before `append()` returns, so the durability claim is simple:
@@ -244,6 +427,14 @@ Update this file after every meaningful implementation change.
   leans on replication. The interval is a constructor parameter
   (`LogSegment.FLUSH_EVERY_BATCH` = 1); measuring the throughput trade is deliberately
   left as an experiment, not a default.
+
+- **One monitor per partition log.** `PartitionLog`'s public methods are synchronized —
+  concurrent producers on virtual threads must not interleave offset assignment, batch
+  write and index append (the miniature of Kafka's per-log append lock). A rolled segment
+  is forced before the roll so `durableOffset` stays a partition-wide guarantee;
+  `durableOffset` is volatile for the delayed-response condition read. Fetch takes the
+  same monitor only to snap the header positions of a `LogRange`; the actual
+  `transferTo` happens on the connection thread after the monitor is released.
 
 - **acks=all waits on `durableOffset` through a real delayed response** (resolved 25 Dec).
   `ProduceHandler` appends, then for acks=all registers a `DelayedResponse` whose
@@ -298,3 +489,22 @@ Update this file after every meaningful implementation change.
   Sat 9 Jan), no feature is cut. Nightly pipeline: Dumbledore builds 21:00 → Bellatrix
   reviews, re-runs `mvn verify` at 23:30 and, on APPROVE, commits and pushes to
   `origin master`. Catch-up push: `84c9d01`.
+- **26 Dec 2026 21:00 cron — Week 4 rows Fri 1 Jan (Fetch v4–11) + Sat 2 Jan (ListOffsets
+  v1–5 + zero-copy fetch) built.** Reference Kafka on 9093 was started for Fetch/ListOffsets
+  raw-frame probes (field values and error shapes pinned) and stopped again; castle ran on
+  9092 for the console producer/consumer demo (`castle-fetch-demo`, 1,000 records + 5 late
+  ones) and was stopped with SIGTERM. `data/castle-fetch-demo-0` joins
+  `data/castle-produce-demo-0` as gitignored demo state. Zero-copy benchmark output: 128 MB
+  loopback, transferTo 2,511 MB/s vs heap copy 1,256 MB/s (2.00×). `mvn -B clean verify`:
+  129 unit + 12 IT green, BUILD SUCCESS.
+- **27 Dec 2026 21:00 cron — Week 4 rows Sun 3 Jan (100k produce→consume) + Mon 4 Jan
+  (docs/04-read-path + CI) built; Checkpoint 4 GREEN.** Started with the 26 Dec review
+  blocker (delayed-watch leak) and its two NITs. `EndToEnd100kIT` green (1 test); CLI demo
+  with castle on 9092 using a scratch log dir (topic `castle-100k-demo`, scratch props in
+  the dumbledore cache — no repo `data/` written): console producer 100,000 lines in 3.0 s,
+  console consumer `--partition 0 --from-beginning` 100,000 lines in 2.8 s, line N ==
+  value N verified; castle stopped with SIGTERM; reference Kafka on 9093 was not needed
+  and not started. Benchmark re-run 2,495 vs 1,293 MB/s (1.93×). CI files
+  (`.github/workflows/ci.yml`, minimal `README.md` badge) written by Snape and verified —
+  the badge turns green after Bellatrix pushes. `mvn -B clean verify`: 130 unit + 13 IT
+  green, BUILD SUCCESS (15.3 s).

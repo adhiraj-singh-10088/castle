@@ -4,22 +4,27 @@ import com.castle.broker.ApiVersionsHandler;
 import com.castle.broker.BrokerState;
 import com.castle.broker.CreateTopicsHandler;
 import com.castle.broker.DelayedResponse;
+import com.castle.broker.FetchHandler;
+import com.castle.broker.FetchReply;
 import com.castle.broker.InitProducerIdHandler;
+import com.castle.broker.ListOffsetsHandler;
 import com.castle.broker.MetadataHandler;
 import com.castle.broker.ProduceHandler;
 import com.castle.broker.ProduceReply;
 import com.castle.protocol.Header;
+import com.castle.protocol.ResponseBody;
 import com.castle.protocol.SupportedApis;
 
 import java.io.DataInputStream;
 import java.io.EOFException;
 import java.io.IOException;
-import java.io.OutputStream;
 import java.net.InetSocketAddress;
-import java.net.ServerSocket;
-import java.net.Socket;
-import java.net.SocketException;
+import java.net.StandardSocketOptions;
 import java.nio.ByteBuffer;
+import java.nio.channels.Channels;
+import java.nio.channels.ClosedChannelException;
+import java.nio.channels.ServerSocketChannel;
+import java.nio.channels.SocketChannel;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -32,6 +37,11 @@ import java.util.concurrent.atomic.AtomicLong;
  * <p>Kafka has no handshake: a client connects, writes length-prefixed request frames, and
  * reads length-prefixed responses back. Each request is parsed, dispatched by api_key, and
  * answered with a length-prefixed response carrying the same correlation id.
+ *
+ * <p><b>Why channels, not streams.</b> Connections are blocking {@link SocketChannel}s so a
+ * Fetch response can send the record bytes with {@link java.nio.channels.FileChannel#transferTo}
+ * — on Linux {@code sendfile(2)} — instead of copying them through the JVM heap. The request
+ * side reads through {@link Channels#newInputStream}, so the framing code is unchanged.
  *
  * <p><b>Per-connection ordering.</b> One connection is handled by one thread, which reads a
  * request, computes the response, writes it, and only then reads the next request. Responses
@@ -55,8 +65,8 @@ public final class Server implements AutoCloseable {
 
     private final BrokerState state;
     private final AtomicLong connectionCount = new AtomicLong();
-    private final Set<Socket> activeConnections = ConcurrentHashMap.newKeySet();
-    private volatile ServerSocket serverSocket;
+    private final Set<SocketChannel> activeConnections = ConcurrentHashMap.newKeySet();
+    private volatile ServerSocketChannel serverSocket;
     private volatile boolean shuttingDown;
 
     public Server(BrokerState state) {
@@ -64,19 +74,20 @@ public final class Server implements AutoCloseable {
     }
 
     public void run() throws IOException {
-        try (ServerSocket socket = new ServerSocket()) {
-            socket.setReuseAddress(true);
-            socket.bind(new InetSocketAddress(state.host(), state.port()), 128);
-            this.serverSocket = socket;
+        try (ServerSocketChannel listener = ServerSocketChannel.open()) {
+            listener.setOption(StandardSocketOptions.SO_REUSEADDR, true);
+            listener.bind(new InetSocketAddress(state.host(), state.port()), 128);
+            this.serverSocket = listener;
             System.out.printf("bound to %s:%d%n", state.host(), state.port());
 
             while (!shuttingDown) {
-                Socket client;
+                SocketChannel client;
                 try {
-                    client = socket.accept();
-                } catch (SocketException closedUnderUs) {
+                    client = listener.accept();
+                } catch (ClosedChannelException closedUnderUs) {
                     break;                      // close() closed the listener: normal shutdown
                 }
+                client.setOption(StandardSocketOptions.TCP_NODELAY, true);
                 long id = connectionCount.incrementAndGet();
                 Thread.ofVirtual()
                         .name("conn-" + id)
@@ -95,9 +106,9 @@ public final class Server implements AutoCloseable {
     @Override
     public void close() throws IOException {
         shuttingDown = true;
-        ServerSocket socket = serverSocket;
-        if (socket != null) {
-            socket.close();
+        ServerSocketChannel listener = serverSocket;
+        if (listener != null) {
+            listener.close();
         }
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(DRAIN_TIMEOUT_MS);
         while (!activeConnections.isEmpty() && System.nanoTime() < deadline) {
@@ -108,19 +119,18 @@ public final class Server implements AutoCloseable {
                 break;
             }
         }
-        for (Socket remaining : activeConnections) {
+        for (SocketChannel remaining : activeConnections) {
             remaining.close();
         }
     }
 
-    private void handle(long connectionId, Socket socket) {
+    private void handle(long connectionId, SocketChannel socket) {
         activeConnections.add(socket);
-        RequestLog.opened(connectionId, socket.getRemoteSocketAddress().toString());
+        RequestLog.opened(connectionId, socket.socket().getRemoteSocketAddress().toString());
         String closeReason = "client";
 
         try (socket;
-             DataInputStream in = new DataInputStream(socket.getInputStream());
-             OutputStream out = socket.getOutputStream()) {
+             DataInputStream in = new DataInputStream(Channels.newInputStream(socket))) {
 
             while (true) {
                 byte[] frame;
@@ -147,20 +157,20 @@ public final class Server implements AutoCloseable {
                             "no response: " + describeRejection(header));
                     break;
                 }
-                byte[] responseBody = switch (dispatch) {
+                ResponseBody responseBody = switch (dispatch) {
                     case Dispatch.Answer answer -> answer.body();
                     case Dispatch.Silent silent -> null;
                     case Dispatch.Delayed delayed -> delayed.response().await();
                 };
                 if (responseBody == null) {
-                    // acks=0: the request is accepted and has no response on the wire —
-                    // the client reads nothing and sends its next request straight away.
+                    // acks=0: the request is accepted and has no response on the wire — the
+                    // client reads nothing and sends its next request straight away.
                     RequestLog.request(connectionId, header, frame.length, 0, start,
                             "no response: acks=0");
                 } else {
-                    ResponseFrame.write(out, header.correlationId(), responseBody);
+                    ResponseFrame.write(socket, header.correlationId(), responseBody);
                     RequestLog.request(connectionId, header, frame.length,
-                            responseBody.length, start, shuttingDown ? "shutdown" : null);
+                            responseBody.size(), start, shuttingDown ? "shutdown" : null);
                 }
                 if (shuttingDown) {
                     closeReason = "shutdown after response";
@@ -189,17 +199,16 @@ public final class Server implements AutoCloseable {
      * crash) — and never for ApiVersions: the handshake must answer every version, because
      * the client cannot negotiate until it gets a reply.
      *
-     * <p>Most handlers answer synchronously with bytes. Produce is the first that can
-     * answer three ways: a body, nothing at all (acks=0), or a delayed response whose
-     * body is built later (acks=-1, once the batch is durable). The connection thread
-     * waits for the delayed body with the request's own deadline, so ordering on this
-     * connection is still one-request-one-answer.
+     * <p>Produce answers three ways (body, nothing for acks=0, delayed for acks=all).
+     * Fetch answers two (body now, or delayed while min_bytes/max_wait_ms wait for data).
+     * ListOffsets answers synchronously like Metadata. Every answer's body is a
+     * {@link ResponseBody} so the fetch path can carry file slices straight to the socket.
      */
     private Dispatch dispatch(Header header, ByteBuffer body) {
         short apiKey = header.apiKey();
         short apiVersion = header.apiVersion();
         if (apiKey == 18) {
-            return new Dispatch.Answer(ApiVersionsHandler.handle(apiVersion));
+            return new Dispatch.Answer(ResponseBody.of(ApiVersionsHandler.handle(apiVersion)));
         }
         SupportedApis.Api api = ADVERTISED.get(apiKey);
         if (api == null || apiVersion < api.minVersion() || apiVersion > api.maxVersion()) {
@@ -207,13 +216,18 @@ public final class Server implements AutoCloseable {
         }
         return switch (apiKey) {
             case 0 -> switch (ProduceHandler.handle(apiVersion, body, state)) {
-                case ProduceReply.Answer answer -> new Dispatch.Answer(answer.body());
+                case ProduceReply.Answer answer -> new Dispatch.Answer(ResponseBody.of(answer.body()));
                 case ProduceReply.Silent silent -> new Dispatch.Silent();
                 case ProduceReply.Delayed delayed -> new Dispatch.Delayed(delayed.response());
             };
-            case 3 -> new Dispatch.Answer(MetadataHandler.handle(apiVersion, body, state));
-            case 19 -> new Dispatch.Answer(CreateTopicsHandler.handle(apiVersion, body, state));
-            case 22 -> new Dispatch.Answer(InitProducerIdHandler.handle(apiVersion, body, state));
+            case 1 -> switch (FetchHandler.handle(apiVersion, body, state)) {
+                case FetchReply.Answer answer -> new Dispatch.Answer(answer.body());
+                case FetchReply.Delayed delayed -> new Dispatch.Delayed(delayed.response());
+            };
+            case 2 -> new Dispatch.Answer(ResponseBody.of(ListOffsetsHandler.handle(apiVersion, body, state)));
+            case 3 -> new Dispatch.Answer(ResponseBody.of(MetadataHandler.handle(apiVersion, body, state)));
+            case 19 -> new Dispatch.Answer(ResponseBody.of(CreateTopicsHandler.handle(apiVersion, body, state)));
+            case 22 -> new Dispatch.Answer(ResponseBody.of(InitProducerIdHandler.handle(apiVersion, body, state)));
             default -> null;    // advertised but not implemented yet — the connection closes
         };
     }
@@ -222,7 +236,7 @@ public final class Server implements AutoCloseable {
     private sealed interface Dispatch {
 
         /** Response bytes, ready now. */
-        record Answer(byte[] body) implements Dispatch {
+        record Answer(ResponseBody body) implements Dispatch {
         }
 
         /** Accepted with no response on the wire (Produce acks=0). */

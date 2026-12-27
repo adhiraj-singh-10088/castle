@@ -22,6 +22,7 @@ class ErrorCodeTest {
     @DisplayName("codes match Kafka 3.9 Errors.java")
     void codesMatchKafka() {
         assertEquals(0, ErrorCode.NONE.code());
+        assertEquals(1, ErrorCode.OFFSET_OUT_OF_RANGE.code());
         assertEquals(2, ErrorCode.CORRUPT_MESSAGE.code());
         assertEquals(3, ErrorCode.UNKNOWN_TOPIC_OR_PARTITION.code());
         assertEquals(7, ErrorCode.REQUEST_TIMED_OUT.code());

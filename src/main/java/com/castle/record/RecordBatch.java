@@ -106,6 +106,54 @@ public final class RecordBatch {
         return batch;
     }
 
+    /**
+     * The three header fields a log scan needs — base offset, last offset delta and
+     * total size — parsed from the 61-byte fixed header alone. The fetch path walks
+     * batches with this: no record byte is read and no whole-batch array is allocated.
+     */
+    public record BatchSummary(long baseOffset, int lastOffsetDelta, int size) {
+
+        /** baseOffset + lastOffsetDelta: the offset of the batch's last record. */
+        public long lastOffset() {
+            return baseOffset + lastOffsetDelta;
+        }
+    }
+
+    /**
+     * Parses the fixed header from a buffer holding at least {@link #HEADER_SIZE}
+     * bytes, without reading the records. Same magic and length checks as
+     * {@link #parse(ByteBuffer)}, applied to the fields the summary carries.
+     */
+    public static BatchSummary readSummary(ByteBuffer headerBytes) throws IOException {
+        if (headerBytes.remaining() < HEADER_SIZE) {
+            throw new IOException("truncated record batch header: " + headerBytes.remaining()
+                    + " bytes, need " + HEADER_SIZE);
+        }
+        ByteReader h = new ByteReader(headerBytes);
+        long baseOffset = h.int64();
+        int batchLength = h.int32();
+        h.int32();                                      // partitionLeaderEpoch
+        byte magic = h.int8();
+        h.int32();                                      // crc
+        h.int16();                                      // attributes
+        int lastOffsetDelta = h.int32();
+        if (magic != MAGIC_V2) {
+            throw new IOException("unsupported record batch magic: " + magic);
+        }
+        if (batchLength < HEADER_AFTER_LENGTH_SIZE) {
+            throw new IOException("batchLength " + batchLength
+                    + " is too small for the " + HEADER_AFTER_LENGTH_SIZE + "-byte header");
+        }
+        long total = (long) PREFIX_SIZE + batchLength;
+        if (total > Integer.MAX_VALUE) {
+            throw new IOException("batchLength " + batchLength + " exceeds the int32 frame limit");
+        }
+        if (lastOffsetDelta < 0) {
+            throw new IOException("negative lastOffsetDelta: " + lastOffsetDelta);
+        }
+        return new BatchSummary(baseOffset, lastOffsetDelta, (int) total);
+    }
+
     /** Parses exactly one batch from {@code bytes}, the whole array being the batch. */
     public static RecordBatch parse(byte[] bytes) throws IOException {
         return parse(ByteBuffer.wrap(bytes));

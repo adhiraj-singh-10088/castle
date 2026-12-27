@@ -3,6 +3,7 @@ package com.castle.broker;
 import com.castle.protocol.ByteReader;
 import com.castle.protocol.ByteWriter;
 import com.castle.protocol.ErrorCode;
+import com.castle.protocol.ResponseBody;
 import com.castle.protocol.Responses;
 import com.castle.record.RecordBatch;
 import com.castle.storage.PartitionLog;
@@ -153,8 +154,8 @@ public final class ProduceHandler {
                     }
                     return true;
                 },
-                () -> successBody,
-                () -> encode(version, timedOut));
+                () -> ResponseBody.of(successBody),
+                () -> ResponseBody.of(encode(version, timedOut)));
         for (Waiting w : waiting) {
             state.delayed().watch(w.key(), delayed);
         }

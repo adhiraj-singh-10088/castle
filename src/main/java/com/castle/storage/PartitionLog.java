@@ -2,8 +2,11 @@ package com.castle.storage;
 
 import java.io.Closeable;
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.regex.Matcher;
@@ -129,6 +132,74 @@ public final class PartitionLog implements Closeable {
                     + firstOffset() + ", " + nextOffset() + ")");
         }
         return floor.getValue().read(offset);
+    }
+
+    /**
+     * The complete batches from {@code offset} up to {@code highWatermark}, capped at
+     * {@code maxBytes}, returned as file slices rather than copied bytes — the fetch
+     * path's zero-copy source. The batch containing {@code offset} is always included
+     * whole (a consumer filters records before its own offset, as Kafka does), and the
+     * first batch is included even when it alone exceeds {@code maxBytes} so a
+     * consumer can always make progress. Further batches are added while the total
+     * stays within the cap. Volatile offset snapshot is taken under the same monitor
+     * as appends, so a batch is either fully in or wholly outside the range.
+     */
+    public synchronized LogRange readRange(long offset, long maxBytes, long highWatermark) throws IOException {
+        long first = firstOffset();
+        long cap = Math.min(highWatermark, nextOffset());
+        if (offset < first || offset > cap) {
+            throw new IOException("offset " + offset + " is outside the readable range ["
+                    + first + ", " + cap + "]");
+        }
+        if (offset == cap) {
+            return LogRange.empty();
+        }
+        Map.Entry<Long, LogSegment> floor = segments.floorEntry(offset);
+        if (floor == null) {
+            throw new IOException("no segment holds offset " + offset);
+        }
+        List<LogRange.Slice> slices = new ArrayList<>();
+        long total = 0;
+        boolean firstBatch = true;
+        boolean full = false;
+        for (Map.Entry<Long, LogSegment> entry : segments.tailMap(floor.getKey(), true).entrySet()) {
+            if (full) {
+                break;
+            }
+            LogSegment segment = entry.getValue();
+            if (segment.baseOffset() >= cap) {
+                break;
+            }
+            long position = entry.getKey().equals(floor.getKey()) ? segment.positionOf(offset) : 0;
+            long segmentEnd = segment.sizeInBytes();
+            while (position < segmentEnd) {
+                RecordBatch.BatchSummary summary = segment.summaryAt(position);
+                if (summary.lastOffset() >= cap) {
+                    break; // never expose a batch past the high watermark
+                }
+                if (!firstBatch && total + summary.size() > maxBytes) {
+                    full = true;
+                    break;
+                }
+                addSlice(slices, segment.channel(), position, summary.size());
+                total += summary.size();
+                firstBatch = false;
+                position += summary.size();
+            }
+        }
+        return new LogRange(total, slices);
+    }
+
+    /** Coalesces adjacent batches inside one segment into a single slice. */
+    private static void addSlice(List<LogRange.Slice> slices, FileChannel channel, long position, long length) {
+        if (!slices.isEmpty()) {
+            LogRange.Slice last = slices.get(slices.size() - 1);
+            if (last.channel() == channel && last.position() + last.length() == position) {
+                slices.set(slices.size() - 1, new LogRange.Slice(channel, last.position(), last.length() + length));
+                return;
+            }
+        }
+        slices.add(new LogRange.Slice(channel, position, length));
     }
 
     /** The offset the next append is assigned: lastOffset + 1. */

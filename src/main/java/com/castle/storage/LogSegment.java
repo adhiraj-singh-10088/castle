@@ -234,6 +234,15 @@ public final class LogSegment implements Closeable {
 
     /** The baseOffset→position the fetch path binary-searches for, from the sparse index. */
     public RecordBatch read(long offset) throws IOException {
+        return readBatch(positionOf(offset));
+    }
+
+    /**
+     * File position of the batch that contains {@code offset}: the sparse index
+     * lookup plus a forward walk of the batch headers (no record bytes read). The
+     * fetch path uses it to start a zero-copy read at the right file position.
+     */
+    public long positionOf(long offset) throws IOException {
         if (offset < baseOffset || offset >= nextOffset) {
             throw new IOException("offset " + offset + " is outside segment ["
                     + baseOffset + ", " + nextOffset + ")");
@@ -243,20 +252,24 @@ public final class LogSegment implements Closeable {
             position = 0; // before the first entry — only possible for a rebuilt-empty index
         }
         while (true) {
-            if (position + RecordBatch.PREFIX_SIZE > channel.size()) {
+            if (position + RecordBatch.HEADER_SIZE > channel.size()) {
                 throw new IOException("offset " + offset + " runs past the log end at position " + position);
             }
-            int totalSize = RecordBatch.PREFIX_SIZE + batchLengthAt(position);
-            if (totalSize < 0 || position + totalSize > channel.size()) {
-                throw new IOException("corrupt batch at position " + position
-                        + " while fetching offset " + offset);
+            RecordBatch.BatchSummary summary = summaryAt(position);
+            if (summary.lastOffset() >= offset) {
+                return position;
             }
-            RecordBatch batch = readBatch(position);
-            if (batch.lastOffset() >= offset) {
-                return batch;
-            }
-            position += totalSize;
+            position += summary.size();
         }
+    }
+
+    /** Header-only summary of the batch at {@code position}: 61 bytes read, nothing decoded. */
+    RecordBatch.BatchSummary summaryAt(long position) throws IOException {
+        if (position + RecordBatch.HEADER_SIZE > channel.size()) {
+            throw new IOException("truncated batch header at position " + position
+                    + " of " + channel.size());
+        }
+        return RecordBatch.readSummary(readInto(position, RecordBatch.HEADER_SIZE));
     }
 
     /**
@@ -438,6 +451,15 @@ public final class LogSegment implements Closeable {
 
     OffsetIndex index() {
         return index;
+    }
+
+    /**
+     * The segment's open log file channel — handed to the fetch path's zero-copy
+     * slices. Package-private: only the owning partition log builds slices; the
+     * network layer receives them already wrapped as response parts.
+     */
+    FileChannel channel() {
+        return channel;
     }
 
     @Override

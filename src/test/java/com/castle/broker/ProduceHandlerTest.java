@@ -140,11 +140,11 @@ class ProduceHandlerTest {
         return new ProduceAnswer(topics, throttle);
     }
 
-    private static byte[] body(ProduceReply reply) {
+    private static byte[] body(ProduceReply reply) throws IOException {
         return switch (reply) {
             case ProduceReply.Answer answer -> answer.body();
             case ProduceReply.Silent silent -> throw new AssertionError("expected a response, got Silent");
-            case ProduceReply.Delayed delayed -> delayed.response().await();
+            case ProduceReply.Delayed delayed -> delayed.response().await().toByteArray();
         };
     }
 
@@ -296,7 +296,7 @@ class ProduceHandlerTest {
         assertInstanceOf(ProduceReply.Delayed.class, reply);
         DelayedResponse delayed = ((ProduceReply.Delayed) reply).response();
         assertTrue(delayed.isDone(), "durableOffset already passed the batch before the handler returned");
-        PartitionAnswer part = decode((short) 8, delayed.await()).topics().get(0).partitions().get(0);
+        PartitionAnswer part = decode((short) 8, delayed.await().toByteArray()).topics().get(0).partitions().get(0);
         assertEquals(ErrorCode.NONE.code(), part.error());
         assertEquals(0L, part.baseOffset());
     }
@@ -327,7 +327,7 @@ class ProduceHandlerTest {
         assertTrue(delayed.isDone(), "the second append reached the flush interval and forced both batches");
         assertEquals(4L, state.logs().getOrCreate("demo", 0).durableOffset());
 
-        PartitionAnswer part = decode((short) 8, delayed.await()).topics().get(0).partitions().get(0);
+        PartitionAnswer part = decode((short) 8, delayed.await().toByteArray()).topics().get(0).partitions().get(0);
         assertEquals(ErrorCode.NONE.code(), part.error());
         assertEquals(0L, part.baseOffset());
     }
@@ -348,7 +348,7 @@ class ProduceHandlerTest {
         DelayedResponse delayed = ((ProduceReply.Delayed) held).response();
 
         long start = System.nanoTime();
-        byte[] timeoutBody = delayed.await();
+        byte[] timeoutBody = delayed.await().toByteArray();
         long elapsedMs = (System.nanoTime() - start) / 1_000_000;
         assertTrue(elapsedMs <= 2000, "the wait is bounded by the request's timeout, took " + elapsedMs + " ms");
 
