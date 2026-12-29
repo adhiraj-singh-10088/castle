@@ -17,13 +17,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ApiVersionsHandlerTest {
 
     @Test
-    @DisplayName("v2 lists all 13 APIs and ends with throttle_time_ms")
+    @DisplayName("v2 lists all 15 APIs and ends with throttle_time_ms")
     void v2ListsEveryApi() {
         ByteReader r = new ByteReader(ByteBuffer.wrap(ApiVersionsHandler.handle((short) 2)));
         assertEquals(0, r.int16());
         int count = r.arrayCount();
-        assertEquals(13, count);
+        assertEquals(15, count);
         boolean sawApiVersions = false;
+        boolean sawLeaveGroup = false;
+        boolean sawDescribeGroups = false;
         for (int i = 0; i < count; i++) {
             short key = r.int16();
             short min = r.int16();
@@ -33,8 +35,20 @@ class ApiVersionsHandlerTest {
                 assertEquals(0, min);
                 assertEquals(2, max);
             }
+            if (key == 13) {
+                sawLeaveGroup = true;
+                assertEquals(0, min);
+                assertEquals(3, max);       // v4 is flexible, v5 adds Reason
+            }
+            if (key == 15) {
+                sawDescribeGroups = true;
+                assertEquals(0, min);
+                assertEquals(4, max);       // v5 is flexible
+            }
         }
         assertTrue(sawApiVersions);
+        assertTrue(sawLeaveGroup);
+        assertTrue(sawDescribeGroups);
         assertEquals(0, r.int32());          // throttle_time_ms
         assertEquals(0, r.remaining());
     }
@@ -69,8 +83,8 @@ class ApiVersionsHandlerTest {
     void unsupportedVersionGetsV0FormatBody() {
         ByteReader r = new ByteReader(ByteBuffer.wrap(ApiVersionsHandler.handle((short) 4)));
         assertEquals(35, r.int16());       // UNSUPPORTED_VERSION
-        assertEquals(13, r.arrayCount());
-        for (int i = 0; i < 13; i++) {
+        assertEquals(15, r.arrayCount());
+        for (int i = 0; i < 15; i++) {
             r.int16();
             r.int16();
             r.int16();

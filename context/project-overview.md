@@ -6,7 +6,7 @@ castle is a Kafka-compatible message broker written from the wire protocol up in
 
 ## Goals
 
-1. Speak the real Kafka wire protocol on port 9092 such that `kafka-clients` 3.9 producer, consumer, and admin APIs work unmodified, across 13 APIs.
+1. Speak the real Kafka wire protocol on port 9092 such that `kafka-clients` 3.9 producer, consumer, and admin APIs work unmodified, across 15 APIs (the 13 planned in PLAN's version-cap table plus LeaveGroup and DescribeGroups, both required by Week 5's rows).
 2. Persist data in Kafka's own record batch v2 format, such that `kafka-dump-log.sh --print-data-log` parses castle's segment files without error.
 3. Support consumer groups end to end: two official consumers sharing four partitions, surviving one being killed, resuming from committed offsets.
 4. Replicate across three brokers with ISR tracking and high-watermark-driven `acks=all`, losing no acknowledged record when the leader is killed mid-load.

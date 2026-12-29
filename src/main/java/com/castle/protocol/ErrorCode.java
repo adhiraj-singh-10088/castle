@@ -26,11 +26,20 @@ public enum ErrorCode {
     REQUEST_TIMED_OUT(7, true),
     NOT_COORDINATOR(16, true),
     INVALID_REQUIRED_ACKS(21, false),
+    ILLEGAL_GENERATION(22, false),
+    INCONSISTENT_GROUP_PROTOCOL(23, false),
+    INVALID_GROUP_ID(24, false),
+    UNKNOWN_MEMBER_ID(25, false),
+    INVALID_SESSION_TIMEOUT(26, false),
+    REBALANCE_IN_PROGRESS(27, false),
     UNSUPPORTED_VERSION(35, false),
     TOPIC_ALREADY_EXISTS(36, false),
     INVALID_PARTITIONS(37, false),
     INVALID_REPLICATION_FACTOR(38, false),
-    KAFKA_STORAGE_ERROR(56, true);
+    INVALID_REQUEST(42, false),
+    KAFKA_STORAGE_ERROR(56, true),
+    MEMBER_ID_REQUIRED(79, false),
+    FENCED_INSTANCE_ID(82, false);
 
     private static final Map<Short, ErrorCode> BY_CODE = new HashMap<>();
 

@@ -4,21 +4,29 @@ Update this file after every meaningful implementation change.
 
 ## Current Phase
 
-- Phase 1 — **Week 4 rows Sun 3 Jan (100k produce→consume) and Mon 4 Jan (docs/04-read-path
-  + CI) built in the 27 Dec 21:00 cron**: **Checkpoint 4 is green** — the official
-  producer and consumer work end to end, 100,000 records, order preserved
-  (`EndToEnd100kIT` green in `mvn verify`; CLI console producer→consumer 100,000 lines in
-  ~6 s total). `docs/04-read-path.md` is written and CI is wired
-  (`.github/workflows/ci.yml` + a minimal README with the badge — the badge turns green
-  after Bellatrix's push). Also fixed the 26 Dec review blocker: timed-out delayed fetch
-  watchers now leave the watch list. Next: Mon 28 Dec night — W5 Thu 7 Jan (FindCoordinator
-  + JoinGroup) + W5 Fri 8 Jan (SyncGroup).
+- Phase 1 — **Week 5 rows Sat 9 Jan (Heartbeat, LeaveGroup, session expiry, DescribeGroups)
+  and Sun 10 Jan (two consumers, kill one) built in the 29 Dec 21:00 cron**: the
+  membership machine is complete and **Checkpoint 5 is GREEN**. Heartbeat v0–3 answers
+  NONE in STABLE/COMPLETING_REBALANCE and 27 in PREPARING_REBALANCE, refreshing the
+  session deadline; LeaveGroup v0–3 removes members by id, by static group.instance.id
+  (empty member id) or pending KIP-394 id and starts the survivor rebalance; session
+  expiry is a sweep at the head of every coordinator call (injectable clock) so a dead
+  member is removed on the next survivor heartbeat and the survivor rejoins; DescribeGroups
+  v0–4 feeds `kafka-consumer-groups.sh --describe --state/--members --verbose` with state,
+  assignor, member client id/host and assignment. `ConsumerHeartbeatIT` (12 s of polling
+  across two 6000 ms session timeouts with the official KafkaConsumer, AdminClient
+  describe, LeaveGroup→Empty) and `TwoConsumerKillIT` (2 consumers / 4 partitions:
+  graceful close and SIGKILL child-JVM expiry both reassign all four partitions to the
+  survivor, no double assignment) are green. Next: Wed 30 Dec night — W5 Mon 11 Jan
+  (docs/05-rebalance) + W6 Thu 14 Jan (OffsetCommit + OffsetFetch) → the default
+  `--describe` offsets table and consumer resume.
 
 ## Current Goal
 
 - Week 5 (Tue 5 – Mon 11 Jan): consumer groups I, the membership machine — FindCoordinator,
   JoinGroup, SyncGroup, Heartbeat, LeaveGroup, session expiry — and the two-consumer
-  kill test (**Checkpoint 5**). Week 4's Checkpoint 4 was met on 27 Dec.
+  kill test (**Checkpoint 5**). Week 4's Checkpoint 4 was met on 27 Dec; Checkpoint 5
+  was met on 29 Dec (one row early).
 
 ## Completed
 
@@ -337,36 +345,302 @@ Update this file after every meaningful implementation change.
   - **Checkpoint 4 GREEN** — official producer and consumer work end to end, 100k
     messages, order preserved. Earliest resume-ready date.
 
+## Completed (Week 5 — rows Thu 7 Jan + Fri 8 Jan built 28 Dec 21:00 cron)
+
+- **Thu 7 Jan — FindCoordinator v0–2 + group registry; JoinGroup v0–5 state machine** —
+  - `broker/GroupCoordinator`: the in-memory group registry and the classic membership
+    state machine (`EMPTY → PREPARING_REBALANCE → COMPLETING_REBALANCE → STABLE`, a
+    generation on every completed rebalance). Per group: members (member id, nullable
+    `group_instance_id`, ordered protocols name → opaque metadata, session/rebalance
+    timeouts, awaiting-join flag, stored assignment), pending member ids, pending
+    join/sync waiters. Member ids are opaque (`member-<uuid>`); the `group_instance_id`
+    map covers v5 static membership (a static member joins in one request — no
+    MEMBER_ID_REQUIRED — a duplicate instance id replaces the old member, a member id
+    carrying another member's instance id gets FENCED_INSTANCE_ID 82).
+  - JoinGroup rules: empty group id → 24; session timeout outside Kafka's defaults
+    6000–1800000 → 26; protocol type mismatch / no protocol every member supports → 23;
+    a non-empty member id with no group/member → 25 (all pinned on 9093). v4+ dynamic
+    join with empty id → MEMBER_ID_REQUIRED (79) plus a generated id, added to the
+    pending set; the rejoin with that id becomes a real member (v0–3 join in one step).
+    A new member (or the leader, or changed metadata) starts a rebalance: every member
+    must rejoin; a completing member gets the response immediately, earlier callers wait
+    on a `DelayedResponse` bounded by the rebalance timeout (expiry drops members that
+    never rejoined and completes with the ones that did). Protocol selection is Kafka's
+    voting rule (members vote for their first common protocol); the leader keeps the
+    role if it rejoined, else the first rejoined member leads. The leader's response
+    lists every member with the metadata for the SELECTED protocol; followers get an
+    empty members array.
+  - `broker/FindCoordinatorHandler` (key 10, v0–2): key (+ key_type from v1; v0 is a
+    group lookup). Single broker → every group key resolves to this node, error 0,
+    error_message the literal `"NONE"` (v1+), v0 has no throttle/message; key_type 1
+    (transaction) → NOT_COORDINATOR (16) with node -1/host ""/port -1 (transactions out
+    of scope, consistent with InitProducerId); unknown key_type → INVALID_REQUEST (42).
+    All shapes pinned from 9093 raw probes on 28 Dec.
+  - `broker/JoinGroupHandler` (key 11, v0–5) + `broker/JoinGroupReply`
+    (Answer/Delayed): request group_id, session_timeout_ms, rebalance_timeout_ms (v1+,
+    defaulted to session timeout if ≤0), member_id, group_instance_id (v5+, nullable),
+    protocol_type, protocols[] { name, metadata bytes }; response throttle (v2+),
+    error_code, generation_id, protocol_name, leader, member_id, members[]
+    { member_id, group_instance_id (v5+), metadata }. Malformed protocol metadata
+    length → INVALID_REQUEST (42) rather than a crash; responses checked against the
+    9093 error probes (23/24/25/26/79).
+  - `protocol/ErrorCode`: +ILLEGAL_GENERATION(22), INCONSISTENT_GROUP_PROTOCOL(23),
+    INVALID_GROUP_ID(24), UNKNOWN_MEMBER_ID(25), INVALID_SESSION_TIMEOUT(26),
+    REBALANCE_IN_PROGRESS(27), INVALID_REQUEST(42), MEMBER_ID_REQUIRED(79),
+    FENCED_INSTANCE_ID(82). Flags pinned to kafka-clients in `ErrorCodeTest`.
+  - Tests: `FindCoordinatorHandlerTest` 5; `JoinGroupHandlerTest` 14 (79 → rejoin →
+    generation 1 + leader flag; v0/v3 direct join; metadata for the selected protocol;
+    second member rebalance with delayed response and follower empty member list;
+    timeout dropping a non-rejoined member; protocol voting tie; static join + fencing;
+    all error shapes).
+- **Fri 8 Jan — SyncGroup v0–3 relay** —
+  - `broker/SyncGroupHandler` (key 14, v0–3) + `broker/SyncGroupReply`: request
+    group_id, generation_id, member_id, group_instance_id (v3+, nullable), assignments[]
+    { member_id, assignment bytes }; response throttle (v1+), error_code, assignment
+    bytes. The leader's map is stored per member unchanged (a member missing from the
+    map gets an empty blob, like Kafka's fill-in); the leader is answered at once, a
+    follower waits on a delayed response until the leader's SyncGroup arrives; a timed
+    out follower wait resets the group to PREPARING_REBALANCE with
+    REBALANCE_IN_PROGRESS (27). Validation order matches 9093: member (25) before
+    generation (22), PREPARING_REBALANCE → 27, empty group id → 24, STABLE re-sync
+    returns the stored bytes. Assignment bytes are never decoded.
+  - `BrokerState.groups()`; `network/Server` dispatch adds keys 10/11/14; the
+    request-log rejection note now distinguishes an out-of-window version from an
+    advertised-but-unimplemented key ("api_key 9 advertised but not implemented yet"
+    for the OffsetFetch line that follows every successful SyncGroup).
+  - Tests: `SyncGroupHandlerTest` 6 (byte-for-byte relay v0–3, follower wait resolved
+    by the leader's map, missing member empty blob, STABLE re-sync, errors 22/24/25/27).
+- **Done-when through the official client — `ConsumerGroupIT` (1 test, failsafe)**:
+  official `KafkaConsumer` (`group.id`, `subscribe`, 2-partition topic) → request log
+  FindCoordinator v2 → JoinGroup v5 (63-byte MEMBER_ID_REQUIRED response) → JoinGroup v5
+  (gen 1 leader response) → SyncGroup v3; the rebalance listener receives exactly
+  partitions 0 and 1, `consumer.groupMetadata().memberId()` is non-empty and
+  `generationId() >= 1`. After SyncGroup the consumer sends OffsetFetch v5 (Week 6):
+  castle closes the connection by design — the IT waits on the assignment callback and
+  tolerates post-assignment retries.
+- **Verification:** `mvn -B clean verify` → **BUILD SUCCESS, 155 unit + 14 IT green**
+  (15.4 s), `-Xlint:all -Werror` clean. CLI demo (castle on 9092 with a scratch log
+  dir, topic `castle-group-demo` 2 partitions, 10 produced records): console consumer
+  `--group castle-group-demo-consumers --from-beginning` → request log FindCoordinator
+  v2 → JoinGroup v5 (79 then join) → SyncGroup v3 → OffsetFetch v5 rejected as
+  advertised-not-implemented (consumer prints 0 messages until Week 6's OffsetFetch).
+
+## Completed (Week 5 — rows Sat 9 Jan + Sun 10 Jan built 29 Dec 21:00 cron) — CHECKPOINT 5 GREEN
+
+- **Sat 9 Jan — Heartbeat v0–3, LeaveGroup v0–3, session expiry, DescribeGroups v0–4** —
+  - `broker/GroupCoordinator`: per-member session deadlines on an injectable
+    `LongSupplier` nanosecond clock (default `System::nanoTime`). `heartbeat(...)`
+    validates in Kafka's order (group id 24 → group missing 25 → static instance
+    mapping 25/82 → member 25 → generation 22) and answers by state — NONE in STABLE
+    and COMPLETING_REBALANCE, 27 REBALANCE_IN_PROGRESS in PREPARING_REBALANCE —
+    refreshing the deadline on every accepted answer. `leave(...)` removes by member
+    id, by static group.instance.id (empty member id) or by a KIP-394 pending id,
+    returning one result per identity (v3 top-level 0 + member 25/82; empty group id
+    24 top-level). Removing a member resolves its own pending Join/Sync waiters with
+    25, moves STABLE/COMPLETING_REBALANCE to PREPARING_REBALANCE (survivors rejoin;
+    pending syncs get 27), completes a PREPARING_REBALANCE whose remaining members
+    all rejoined, and empties the group (generation bump; `protocolType` retained,
+    matching Kafka) when the last member goes. **No timer thread**: every public
+    coordinator call first sweeps expired members (`expireExpiredMembers`) — in
+    practice the surviving member's next Heartbeat drives it — and the sweep is
+    deterministic under the test clock.
+  - `broker/HeartbeatHandler` (key 12, v0–3): request group_id, generation_id,
+    member_id, group_instance_id (v3+ nullable); response throttle (v1+), error.
+  - `broker/LeaveGroupHandler` (key 13, v0–3): v0–2 single `member_id` (Kafka's
+    response constructor flattens the lone member error to the top level, e.g. 25;
+    throttle from v1), v3 batch `members[]` {member_id, group_instance_id nullable}
+    with per-member responses. v4 is the first flexible version and v5 adds Reason,
+    so the advertised cap is 0–3.
+  - `broker/DescribeGroupsHandler` (key 15, v0–4): request groups[], include_authorized_operations
+    (v3+); response throttle (v1+), per group error_code, group_id, group_state,
+    protocol_type, protocol_data (selected assignor while STABLE), members[]
+    {member_id, group_instance_id (v4+ nullable), client_id, client_host,
+    member_metadata, member_assignment}, authorized_operations (v3+).
+    `GroupCoordinator.describe(...)` feeds it: states Stable/CompletingRebalance/
+    PreparingRebalance/Empty; unknown group → error 0 + "Dead" + empty strings/members;
+    non-stable members carry empty metadata/assignment bytes; member metadata is the
+    selected protocol's subscription bytes and assignment is the stored SyncGroup blob;
+    an emptied group keeps protocol_type. authorized_operations is INT32_MIN (castle's
+    no-ACL convention; 9093 returned 328 with include=true because its default
+    authorizer grants all). All shapes pinned from 9093 probes on 29 Dec.
+  - `GroupCoordinator.JoinRequest` now carries clientId/clientHost;
+    `JoinGroupHandler.handle(version, body, state, clientId, clientHost)` (3-arg
+    overload kept for tests) and `Server` passes the header's client id and the peer
+    address (`InetAddress.toString()`, "/127.0.0.1") so describe's client_id/client_host
+    match Kafka. Server dispatches keys 12/13/15. `SupportedApis` now advertises **15**
+    APIs: added LeaveGroup 0–3 and DescribeGroups 0–4 to the 13 planned (both required
+    by the Week 5 rows; PLAN's version-cap table is protected and untouched).
+    `Header.apiName` learns DescribeGroups.
+  - Tests: `HeartbeatHandlerTest` 6 (v0–3 shapes; NONE in STABLE and
+    COMPLETING_REBALANCE; 27 in PREPARING_REBALANCE; errors 24/25/22/82 in Kafka's
+    order; static fencing), `LeaveGroupHandlerTest` 7 (v3 member shape; v0–2 error
+    flattening; unknown group/member; empty group id; survivor rebalance; pending
+    KIP-394 id; v3 batch; static removal by instance id + fencing), `DescribeGroupsHandlerTest`
+    6 (STABLE across v0–4; non-stable empty metadata/assignment; Dead/Empty; static
+    instance id from v4; request order + auth ops; malformed count 42),
+    `SessionExpiryTest` 5 (fake clock: heartbeat refresh past original deadline;
+    dead follower swept on survivor's heartbeat; dead leader handover; expiry during
+    PREPARING_REBALANCE completes with the rejoined member; last member expiry →
+    Empty), `ApiVersionsHandlerTest` updated for 15 APIs and the new windows,
+    `GroupTestSupport` shared wire builders.
+  - Done-when via official client — `ConsumerHeartbeatIT` (failsafe): official
+    KafkaConsumer on a 2-partition topic with session.timeout 6000 / heartbeat 1000
+    polls 12 s across two session timeouts: member id, generation and assignment
+    unchanged, no revoke/rebalance; `AdminClient.describeConsumerGroups` (DescribeGroups
+    v4) reports STABLE, assignor range, one member with client id/host and both
+    partitions; close sends LeaveGroup v3 → state EMPTY, 0 members.
+- **Sun 10 Jan — two consumers, four partitions, kill one** —
+  - `TwoConsumerKillIT` (2 tests, failsafe): two official KafkaConsumers on a
+    4-partition topic reach a disjoint 2/2 split (AdminClient describe confirms 2
+    members covering all four partitions). (a) Graceful close: B closes (LeaveGroup v3)
+    and A rejoins a new generation with all four partitions; describe then shows 1
+    member assigned all four. (b) `kill -9`: `harness/KillableConsumer` runs B in a
+    child JVM and is SIGKILLed (no LeaveGroup); after the 6000 ms session expires, A's
+    heartbeat gets 27, A rejoins, and takes all four partitions (generation bumped;
+    describe shows 1 member). No partition is ever assigned to both consumers: the
+    split is disjoint and the handover happens only after B has left/died.
+- **CLI proof — Checkpoint 5:** castle on 9092 (scratch log dir, topic `castle-hb-demo`
+  4 partitions), `kafka-console-consumer.sh --group castle-checkpoint5-group
+  --from-beginning --timeout-ms 70000 --consumer-property session.timeout.ms=6000
+  --consumer-property heartbeat.interval.ms=1000` ran 70 s: request log JoinGroup v5
+  (79 then join) → SyncGroup v3 → recurring Heartbeat v3 (respBytes 6, error 0) every
+  ~1 s, no rejoin before exit. While it ran: `kafka-consumer-groups.sh --describe
+  --group castle-checkpoint5-group --state` → Stable, range, #MEMBERS 1;
+  `--members --verbose` → CONSUMER-ID, HOST /127.0.0.1, CLIENT-ID console-consumer,
+  #PARTITIONS 4, ASSIGNMENT (0,1,2,3). On exit its LeaveGroup v3 got respBytes 59;
+  `--state` then printed "no active members" + Empty 0. (DescribeGroups carries no
+  generation_id — the schema has none; generation is asserted via JoinGroup/SyncGroup
+  and the coordinator. Default `--describe` with offset columns needs OffsetFetch,
+  which is tomorrow night's row, and times out on it today.)
+- **Verification:** `mvn -B clean verify` → **BUILD SUCCESS, 179 unit + 17 IT green**
+  (46.9 s), `-Xlint:all -Werror` clean.
+
 ## In Progress
 
-- Nothing in flight. Week 4 is closed and **Checkpoint 4 is green**; next night
-  (Mon 28 Dec) builds W5 Thu 7 Jan (FindCoordinator + JoinGroup) and W5 Fri 8 Jan
-  (SyncGroup).
-- Bellatrix's 26 Dec review blocker and its two NITs are fixed; the 26 Dec rows await
-  her re-review and push alongside tonight's work.
-- All four review-round-3 follow-ups are closed (see the Thu 31 Dec bullet above).
+- Nothing in flight. **Checkpoint 5 is GREEN** (one row early): the membership machine
+  (JoinGroup + SyncGroup + Heartbeat + LeaveGroup + session expiry + DescribeGroups) is
+  built and verified end to end against the official client.
+- Tonight's rows await Bellatrix's review and push (23:30 review).
 
 ## Next Up
 
-- **Mon 28 Dec — W5 Thu 7 Jan (FindCoordinator v0–2 + group registry; JoinGroup v0–5
-  state machine) + W5 Fri 8 Jan (SyncGroup v0–3 relay)**. Done when: one consumer joins,
-  gets a member id, generation 1, and the leader flag; assignment reaches the member
-  unchanged. The console consumer's group path (FindCoordinator v2) is the first thing
-  it exercises.
-- Then Tue 29 Dec — W5 Sat 9 Jan (Heartbeat, LeaveGroup, session expiry) + W5 Sun 10 Jan
-  (two consumers, kill one) → **Checkpoint 5**; Wed 30 Dec — W5 Mon 11 Jan
-  (docs/05-rebalance) + W6 Thu 14 Jan (OffsetCommit + OffsetFetch).
-- After Checkpoint 4: expand `docs/01-protocol-codec.md` and `docs/01-why-log-over-queue.md`
-  into README prose (the numbering clash noted on 21 Dec suggests the design-chapter numbers
-  may be renumbered before then).
+- **Wed 30 Dec — W5 Mon 11 Jan (`docs/05-rebalance.md`) + W6 Thu 14 Jan (OffsetCommit
+  v2–7 persisted to a `__consumer_offsets`-style log, OffsetFetch v1–5,
+  resume-after-restart)**. This unblocks the official consumer's post-SyncGroup
+  OffsetFetch and the default `kafka-consumer-groups.sh --describe` offsets table.
+- Then Thu 31 Dec — W6 Fri 15 Jan (JUnit state-machine tests) + W6 Sat 16 Jan (harden)
+  → **Checkpoint 6**.
+- After that: Fri 1 Jan — W6 Sun 17 Jan (README v1) + W6 Mon 18 Jan (docs update).
+- Expand `docs/01-protocol-codec.md` and `docs/01-why-log-over-queue.md` into README
+  prose (the numbering clash noted on 21 Dec suggests the design-chapter numbers may
+  be renumbered before then).
 
 ## Open Questions
 
-- Whether the offsets log should be a real compacted topic or a plain append-only file with periodic rewrite. Decide before Week 6.
+- Whether the offsets log should be a real compacted topic or a plain append-only file with periodic rewrite. Decide before Week 6 (tomorrow's row builds it; the default `kafka-consumer-groups.sh --describe` offset table and consumer resume both wait on OffsetFetch).
 - ~~Exact fsync default~~ **Resolved 27 Dec**: per batch, documented under Architecture Decisions and docs/03-write-path.md.
 - **Observed 26 Dec (not tonight's row):** raw comparing castle's stored batch against reference Kafka 3.9, the batch header's `partitionLeaderEpoch` bytes differ — castle stores the producer's `-1` verbatim, Kafka 3.9's copy shows `0`. Castle never rewrites this field (it owns only baseOffset); check whether any tooling or later replication row needs the leader epoch stamped on append.
 
 ## Architecture Decisions
+
+- **Every group key resolves to this broker; transaction lookups do not** (28 Dec).
+  `FindCoordinator v0–2`: key_type 0 (group) → error 0, node 1, this broker's host/port,
+  error_message the literal `"NONE"` from v1 (Kafka's Errors.NONE message, pinned on
+  9093); key_type 1 (transaction) → NOT_COORDINATOR (16) with node -1 / host "" / port
+  -1 — transactions are out of scope and castle has no transaction coordinator, the same
+  answer InitProducerId gives for a non-null transactional id; any other key_type →
+  INVALID_REQUEST (42) with Kafka's generic message (9093 probe: 42 for key_type 7).
+  An empty group key still resolves (9093 answered 0 for it).
+
+- **JoinGroup uses KIP-394's two-request handshake from v4** (28 Dec). A dynamic member
+  joining with an empty member id gets MEMBER_ID_REQUIRED (79), generation -1, empty
+  protocol/leader/members and a generated member id (`member-<uuid>`, opaque); the
+  rejoin with that id becomes the member. v0–3 join in one step. v5 static membership
+  (group_instance_id) joins in one step because the identity is the instance id; a
+  fresh instance id replaces the previous member with that id, and a member id carrying
+  another member's instance id gets FENCED_INSTANCE_ID (82). Session timeout is checked
+  against Kafka's default 6000–1800000 ms (26 when outside) — castle has no group.min/
+  max.session.timeout config yet.
+
+- **Group rebalance is the classic state machine with delayed JoinGroup responses**
+  (28 Dec). `EMPTY → PREPARING_REBALANCE → COMPLETING_REBALANCE → STABLE`. A new member,
+  a leader rejoin or changed metadata starts a rebalance in which every member must
+  rejoin; while members are missing, a join stays pending as a `DelayedResponse` bounded
+  by the group's rebalance timeout (max over members), and a completing member answers
+  immediately and wakes the waiters. On timeout, members that never rejoined are dropped
+  and the rebalance completes with the ones that did (or the group goes EMPTY with a
+  generation bump). Protocol selection is Kafka's vote rule: candidates are the protocol
+  names every member offers, each member votes for its first common one, the most votes
+  wins (ties to the earliest member's vote). The old leader stays leader if it rejoined,
+  else the first rejoined member leads. The leader's JoinGroup response carries every
+  member's metadata for the SELECTED protocol; followers get an empty members list.
+
+- **SyncGroup is an opaque relay** (28 Dec). In COMPLETING_REBALANCE the leader's
+  SyncGroup carries the assignment map (member id → bytes); castle stores each member's
+  bytes unchanged, fills members missing from the map with an empty blob like Kafka, moves
+  to STABLE and answers waiting followers through `DelayedResponse`s. A follower's
+  SyncGroup that arrives before the leader's waits; on its timeout the group goes back to
+  PREPARING_REBALANCE and waiters get REBALANCE_IN_PROGRESS (27). Validation order matches
+  9093 probes: unknown member/group (25) before generation (22); empty group id → 24;
+  PREPARING_REBALANCE → 27; STABLE re-sync returns the stored bytes. Error responses
+  carry a zero-length assignment bytes field (pinned on 9093).
+
+- **Session expiry is a sweep at the head of every coordinator call, not a timer
+  thread** (29 Dec). Kafka schedules a heartbeat-expiration timer per member; castle
+  keeps an injectable nanosecond clock (`LongSupplier`, default `System::nanoTime`) and
+  each public coordinator entry (`join`, `sync`, `heartbeat`, `leave`, `describe`)
+  first removes members whose session deadline passed. In practice the surviving
+  members' Heartbeat traffic drives the sweep (the dead member is removed during the
+  survivor's next heartbeat, which then answers 27 and triggers the rejoin); an
+  explicit describe/leave/join also sees the removal. Every accepted Heartbeat — NONE
+  in STABLE/COMPLETING_REBALANCE and 27 in PREPARING_REBALANCE — refreshes the
+  deadline, as does a JoinGroup and a completed SyncGroup. A member's deadline is
+  `sessionTimeoutMs` from its own JoinGroup; removal resolves that member's own
+  pending Join/Sync waiters with 25, then STABLE/COMPLETING → PREPARING_REBALANCE
+  (survivors rejoin), PREPARING → completes when all remaining members rejoined, and
+  empty → EMPTY (generation bumped; protocolType retained). Deterministic under the
+  fake clock (`SessionExpiryTest`).
+
+- **Heartbeat validation order and answers match Kafka 3.9** (pinned on 9093, 29 Dec).
+  Empty group id → 24; unknown group → 25; a static group.instance_id check comes
+  before the member check (unmapped instance 25, another member's instance 82); unknown
+  member → 25; stale generation → 22; then by state: STABLE and COMPLETING_REBALANCE →
+  NONE (consumers may heartbeat between JoinGroup and SyncGroup — this must not be 27),
+  PREPARING_REBALANCE → 27. All accepted answers refresh the session deadline.
+
+- **LeaveGroup v0–3: old versions flatten the single member error; v3 carries a batch**
+  (pinned on 9093, 29 Dec). v0–2 request has one member_id and its response has only
+  throttle (v1+) + error_code — Kafka's response constructor moves the lone member's
+  error to the top level (unknown member → 25 at top level). v3 is the batch identity
+  form: members[] {member_id, group_instance_id nullable}; top-level error is 0 for any
+  existing group and each member gets its own 0/25/82, an empty group id is top-level
+  24 with zero members, and an unknown group answers top-level 0 with member 25s. v3
+  also removes a static member administratively by group_instance_id with an empty
+  member id, and removes KIP-394 pending ids. Removing a member from STABLE/COMPLETING
+  starts a rebalance; the last one empties the group; protocolType stays on Empty.
+
+- **DescribeGroups mirrors Kafka's shape; the schema has no generation_id** (pinned on
+  9093, 29 Dec). State strings are Stable / CompletingRebalance / PreparingRebalance /
+  Empty; an unknown group is error 0 with state "Dead" and empty strings/members; an
+  emptied group keeps protocolType. While STABLE, members carry client_id (JoinGroup
+  request header), client_host (peer address via InetAddress.toString(), "/127.0.0.1"),
+  member_metadata (selected protocol's subscription bytes) and member_assignment
+  (stored SyncGroup blob); in every other state member_metadata/assignment are empty
+  and protocol_data is "". group_instance_id enters members at v4; authorized_operations
+  (v3+) is INT32_MIN — castle has no ACLs, same convention as Metadata (9093 returned
+  328 when include_authorized_operations=true because its default authorizer permits
+  everything). The row's "describe shows members, generation, assignment" is satisfied
+  as far as the schema allows: members + assignment + state/assignor in the CLI;
+  generation is not a DescribeGroups field (asserted through JoinGroup/SyncGroup and
+  the coordinator instead).
+
+- **LeaveGroup and DescribeGroups join the advertised list (15 APIs, not 13)** (29 Dec).
+  PLAN's version-cap table lists 13 APIs and omits both, but the Week 5 rows require
+  LeaveGroup (consumer close / killed-member tests) and DescribeGroups (`kafka-consumer-groups.sh
+  --describe`). Advertised: LeaveGroup 0–3 (v4 is the first flexible version, v5 adds
+  the per-member Reason field) and DescribeGroups 0–4 (v5 is flexible from
+  `DescribeGroupsRequest.json`/`DescribeGroupsResponse.json`). PLAN.md is protected and
+  untouched; project-overview's "13 APIs" goal was updated to 15 with the same reason.
 
 - **Fetch is sessionless: `session_id` is always 0** (resolved 26 Dec). KIP-227 fetch sessions are
   an explicit cut (project-overview: "fetch sessions … out of scope"). A response with session_id
@@ -508,3 +782,30 @@ Update this file after every meaningful implementation change.
   (`.github/workflows/ci.yml`, minimal `README.md` badge) written by Snape and verified —
   the badge turns green after Bellatrix pushes. `mvn -B clean verify`: 130 unit + 13 IT
   green, BUILD SUCCESS (15.3 s).
+- **28 Dec 2026 21:00 cron — Week 5 rows Thu 7 Jan (FindCoordinator + JoinGroup) + Fri 8 Jan
+  (SyncGroup) built.** GroupCoordinator state machine + three handlers (keys 10/11/14) +
+  replies + Server dispatch; 25 new unit tests and ConsumerGroupIT. Reference Kafka on
+  9093 was started for raw-frame probes (FindCoordinator/JoinGroup/SyncGroup response
+  shapes and errors pinned) and stopped again; castle ran on 9092 with a scratch log dir
+  (topic `castle-group-demo`, 2 partitions, 10 records) for the console-consumer group
+  demo — request log shows FindCoordinator v2 → JoinGroup v5 (79 then join) → SyncGroup
+  v3 → OffsetFetch v5 rejected (Week 6); castle stopped with SIGTERM. Digest section
+  appended to `docs/daily/2026-12-28.md` by Snape and verified. `mvn -B clean verify`:
+  155 unit + 14 IT green, BUILD SUCCESS (15.4 s).
+- **29 Dec 2026 21:00 cron — Week 5 rows Sat 9 Jan (Heartbeat v0–3, LeaveGroup, session
+  expiry, DescribeGroups; `kafka-consumer-groups.sh --describe`) + Sun 10 Jan (two
+  consumers, four partitions, kill one) built; Checkpoint 5 GREEN.** Reference Kafka on
+  9093 was started for raw-frame probes (Heartbeat per-state answers and errors
+  22/24/25/82, LeaveGroup v0–2 flattening vs v3 member errors, static removal/fencing,
+  DescribeGroups v0–4 Stable/CompletingRebalance/PreparingRebalance/Empty/Dead shapes,
+  authorized ops INT32_MIN vs 328) and stopped again. `TwoConsumerKillIT` (2 tests) and
+  `ConsumerHeartbeatIT` (1 test) added; `harness/KillableConsumer` is the child-JVM
+  SIGKILL victim. CLI demo: castle on 9092 with a scratch log dir (no repo `data/`
+  written, topic `castle-hb-demo` 4 partitions), console consumer group
+  `castle-checkpoint5-group` ran 70 s with session.timeout 6000 / heartbeat 1000 — a
+  Heartbeat v3 every ~1 s (respBytes 6, error 0) and no rejoin; `kafka-consumer-groups.sh
+  --describe --state` / `--members --verbose` populated (Stable / range / 1 member /
+  4 partitions (0,1,2,3)); on exit LeaveGroup v3 → Empty; default `--describe` offset
+  columns time out until Week 6 OffsetFetch. Castle and the reference broker were
+  stopped afterwards (ports 9092/9093 closed). `mvn -B clean verify`: 179 unit + 17 IT
+  green, BUILD SUCCESS (46.9 s).

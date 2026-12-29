@@ -28,11 +28,20 @@ class ErrorCodeTest {
         assertEquals(7, ErrorCode.REQUEST_TIMED_OUT.code());
         assertEquals(16, ErrorCode.NOT_COORDINATOR.code());
         assertEquals(21, ErrorCode.INVALID_REQUIRED_ACKS.code());
+        assertEquals(22, ErrorCode.ILLEGAL_GENERATION.code());
+        assertEquals(23, ErrorCode.INCONSISTENT_GROUP_PROTOCOL.code());
+        assertEquals(24, ErrorCode.INVALID_GROUP_ID.code());
+        assertEquals(25, ErrorCode.UNKNOWN_MEMBER_ID.code());
+        assertEquals(26, ErrorCode.INVALID_SESSION_TIMEOUT.code());
+        assertEquals(27, ErrorCode.REBALANCE_IN_PROGRESS.code());
         assertEquals(35, ErrorCode.UNSUPPORTED_VERSION.code());
         assertEquals(36, ErrorCode.TOPIC_ALREADY_EXISTS.code());
         assertEquals(37, ErrorCode.INVALID_PARTITIONS.code());
         assertEquals(38, ErrorCode.INVALID_REPLICATION_FACTOR.code());
+        assertEquals(42, ErrorCode.INVALID_REQUEST.code());
         assertEquals(56, ErrorCode.KAFKA_STORAGE_ERROR.code());
+        assertEquals(79, ErrorCode.MEMBER_ID_REQUIRED.code());
+        assertEquals(82, ErrorCode.FENCED_INSTANCE_ID.code());
     }
 
     @Test

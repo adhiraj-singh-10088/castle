@@ -4,13 +4,21 @@ import com.castle.broker.ApiVersionsHandler;
 import com.castle.broker.BrokerState;
 import com.castle.broker.CreateTopicsHandler;
 import com.castle.broker.DelayedResponse;
+import com.castle.broker.DescribeGroupsHandler;
 import com.castle.broker.FetchHandler;
 import com.castle.broker.FetchReply;
+import com.castle.broker.FindCoordinatorHandler;
+import com.castle.broker.HeartbeatHandler;
 import com.castle.broker.InitProducerIdHandler;
+import com.castle.broker.JoinGroupHandler;
+import com.castle.broker.JoinGroupReply;
+import com.castle.broker.LeaveGroupHandler;
 import com.castle.broker.ListOffsetsHandler;
 import com.castle.broker.MetadataHandler;
 import com.castle.broker.ProduceHandler;
 import com.castle.broker.ProduceReply;
+import com.castle.broker.SyncGroupHandler;
+import com.castle.broker.SyncGroupReply;
 import com.castle.protocol.Header;
 import com.castle.protocol.ResponseBody;
 import com.castle.protocol.SupportedApis;
@@ -150,7 +158,7 @@ public final class Server implements AutoCloseable {
                 Header header = Header.parse(buffer);
                 long start = System.nanoTime();
 
-                Dispatch dispatch = dispatch(header, buffer);
+                Dispatch dispatch = dispatch(header, buffer, socket);
                 if (dispatch == null) {
                     closeReason = "bad request";
                     RequestLog.request(connectionId, header, frame.length, 0, start,
@@ -187,9 +195,14 @@ public final class Server implements AutoCloseable {
     }
 
     private static String describeRejection(Header header) {
-        return ADVERTISED.containsKey(header.apiKey())
-                ? "api_version %d outside advertised window".formatted(header.apiVersion())
-                : "api_key %d not spoken".formatted(header.apiKey());
+        SupportedApis.Api api = ADVERTISED.get(header.apiKey());
+        if (api == null) {
+            return "api_key %d not spoken".formatted(header.apiKey());
+        }
+        if (header.apiVersion() < api.minVersion() || header.apiVersion() > api.maxVersion()) {
+            return "api_version %d outside advertised window".formatted(header.apiVersion());
+        }
+        return "api_key %d advertised but not implemented yet".formatted(header.apiKey());
     }
 
     /**
@@ -201,10 +214,12 @@ public final class Server implements AutoCloseable {
      *
      * <p>Produce answers three ways (body, nothing for acks=0, delayed for acks=all).
      * Fetch answers two (body now, or delayed while min_bytes/max_wait_ms wait for data).
-     * ListOffsets answers synchronously like Metadata. Every answer's body is a
-     * {@link ResponseBody} so the fetch path can carry file slices straight to the socket.
+     * JoinGroup and SyncGroup answer the same two ways (body now, or delayed while the
+     * group rebalance / the leader's assignment arrives). ListOffsets and the admin
+     * handlers answer synchronously. Every answer's body is a {@link ResponseBody} so
+     * the fetch path can carry file slices straight to the socket.
      */
-    private Dispatch dispatch(Header header, ByteBuffer body) {
+    private Dispatch dispatch(Header header, ByteBuffer body, SocketChannel socket) {
         short apiKey = header.apiKey();
         short apiVersion = header.apiVersion();
         if (apiKey == 18) {
@@ -226,10 +241,32 @@ public final class Server implements AutoCloseable {
             };
             case 2 -> new Dispatch.Answer(ResponseBody.of(ListOffsetsHandler.handle(apiVersion, body, state)));
             case 3 -> new Dispatch.Answer(ResponseBody.of(MetadataHandler.handle(apiVersion, body, state)));
+            case 10 -> new Dispatch.Answer(ResponseBody.of(FindCoordinatorHandler.handle(apiVersion, body, state)));
+            case 11 -> switch (JoinGroupHandler.handle(apiVersion, body, state,
+                    header.clientId(), clientHost(socket))) {
+                case JoinGroupReply.Answer answer -> new Dispatch.Answer(answer.body());
+                case JoinGroupReply.Delayed delayed -> new Dispatch.Delayed(delayed.response());
+            };
+            case 12 -> new Dispatch.Answer(ResponseBody.of(HeartbeatHandler.handle(apiVersion, body, state)));
+            case 13 -> new Dispatch.Answer(ResponseBody.of(LeaveGroupHandler.handle(apiVersion, body, state)));
+            case 14 -> switch (SyncGroupHandler.handle(apiVersion, body, state)) {
+                case SyncGroupReply.Answer answer -> new Dispatch.Answer(answer.body());
+                case SyncGroupReply.Delayed delayed -> new Dispatch.Delayed(delayed.response());
+            };
+            case 15 -> new Dispatch.Answer(ResponseBody.of(DescribeGroupsHandler.handle(apiVersion, body, state)));
             case 19 -> new Dispatch.Answer(ResponseBody.of(CreateTopicsHandler.handle(apiVersion, body, state)));
             case 22 -> new Dispatch.Answer(ResponseBody.of(InitProducerIdHandler.handle(apiVersion, body, state)));
             default -> null;    // advertised but not implemented yet — the connection closes
         };
+    }
+
+    /**
+     * The peer's address in the form Kafka reports as DescribeGroups' client_host:
+     * {@code InetAddress.toString()} — "/127.0.0.1" for a loopback client.
+     */
+    private static String clientHost(SocketChannel socket) {
+        java.net.InetAddress address = socket.socket().getInetAddress();
+        return address == null ? "" : address.toString();
     }
 
     /** What a dispatched request produces: a body to write, nothing, or a body still pending. */

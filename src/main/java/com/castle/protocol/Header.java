@@ -63,6 +63,7 @@ public record Header(short apiKey, short apiVersion, int correlationId, String c
             case 12 -> "Heartbeat";
             case 13 -> "LeaveGroup";
             case 14 -> "SyncGroup";
+            case 15 -> "DescribeGroups";
             case 18 -> "ApiVersions";
             case 19 -> "CreateTopics";
             case 22 -> "InitProducerId";

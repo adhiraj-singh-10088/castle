@@ -24,6 +24,7 @@ public final class BrokerState implements Closeable {
     private final TopicCatalog topics;
     private final PartitionLogs logs;
     private final DelayedOperations delayed = new DelayedOperations();
+    private final GroupCoordinator groups = new GroupCoordinator();
     private final AtomicLong producerIds = new AtomicLong();
 
     public BrokerState(int nodeId, String host, int port, String clusterId, TopicCatalog topics,
@@ -67,6 +68,11 @@ public final class BrokerState implements Closeable {
 
     public DelayedOperations delayed() {
         return delayed;
+    }
+
+    /** The consumer-group membership state machine (in memory; durable offsets land in Week 6). */
+    public GroupCoordinator groups() {
+        return groups;
     }
 
     /** A fresh producer id for InitProducerId — unique per request, starting at 0. */
