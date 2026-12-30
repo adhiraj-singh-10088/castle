@@ -26,6 +26,7 @@ class ErrorCodeTest {
         assertEquals(2, ErrorCode.CORRUPT_MESSAGE.code());
         assertEquals(3, ErrorCode.UNKNOWN_TOPIC_OR_PARTITION.code());
         assertEquals(7, ErrorCode.REQUEST_TIMED_OUT.code());
+        assertEquals(12, ErrorCode.OFFSET_METADATA_TOO_LARGE.code());
         assertEquals(16, ErrorCode.NOT_COORDINATOR.code());
         assertEquals(21, ErrorCode.INVALID_REQUIRED_ACKS.code());
         assertEquals(22, ErrorCode.ILLEGAL_GENERATION.code());

@@ -28,7 +28,7 @@
 - **Offset index (files on disk)**: `<baseOffset>.index`, 8-byte entries mapping offset to physical position, sparse (one entry per ~4 KB of log).
 - **In-memory metadata**: topic and partition definitions, leader and ISR assignment (from config), log start offset and log end offset per partition.
 - **In-memory group state**: members, generation, assignment blobs, heartbeats. Durable counterpart is the offsets log.
-- **Offsets log (files on disk)**: committed consumer offsets, appended as records to a compacted `__consumer_offsets`-style log.
+- **Offsets log (files on disk)**: committed consumer offsets, appended as magic-2 records to a compacted `__consumer_offsets`-style log at `<log.dirs>/__consumer_offsets-0/00000000000000000000.log`; startup replays it and compacts to one record per key (temp segment + atomic rename).
 - **No database.** Nothing is stored outside the broker's log directories; state is rebuilt by replaying or scanning files on startup.
 
 ## Auth and Access Model

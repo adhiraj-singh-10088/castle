@@ -108,7 +108,7 @@ public record BrokerConfig(String host, int port, int brokerId, String clusterId
     }
 
     /** The broker state this config describes: node 1 is also the controller, single broker. */
-    public BrokerState brokerState() {
+    public BrokerState brokerState() throws IOException {
         return new BrokerState(brokerId, host, port, clusterId, new TopicCatalog(numPartitions),
                 new PartitionLogs(logDir));
     }

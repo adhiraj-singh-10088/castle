@@ -66,7 +66,7 @@ This is a server, so the "user" is an operator or a client application.
 
 ### In Scope
 
-- The 13 APIs listed above, in non-flexible (fixed-width) versions only
+- The 15 APIs advertised in ApiVersions (the 13 planned in PLAN's version-cap table plus LeaveGroup and DescribeGroups, required by Week 5), in non-flexible (fixed-width) versions only
 - Single-partition-per-topic correctness first, multiple partitions later
 - Manual promotion of a follower when a leader dies
 - Crash recovery, retention by size, and zero-copy fetch
@@ -79,7 +79,7 @@ This is a server, so the "user" is an operator or a client application.
 - SASL, TLS, and all authentication
 - Compression codecs — batches are stored and returned as opaque bytes, so they work without a codec
 - Flexible-version encoding — all APIs stay below their flexible threshold
-- Log compaction, tiered storage, fetch sessions, quotas
+- Log compaction for user topics (the broker's internal offsets log is compacted at startup), tiered storage, fetch sessions, quotas
 
 ## Success Criteria
 

@@ -34,7 +34,7 @@ class FindCoordinatorHandlerTest {
     private BrokerState state;
 
     @BeforeEach
-    void setUp() {
+    void setUp() throws Exception {
         state = BrokerState.singleBroker("127.0.0.1", 9092, tmp);
     }
 

@@ -25,7 +25,7 @@ class MetadataHandlerTest {
     @TempDir
     Path tmp;
 
-    private BrokerState state() {
+    private BrokerState state() throws Exception {
         return BrokerState.singleBroker("127.0.0.1", 9092, tmp);
     }
 
@@ -52,7 +52,7 @@ class MetadataHandlerTest {
 
     @Test
     @DisplayName("answers with one broker, the cluster id and a controller — then no topics")
-    void answersWithBrokerClusterAndController() {
+    void answersWithBrokerClusterAndController() throws Exception {
         BrokerState state = state();
 
         ByteReader r = new ByteReader(ByteBuffer.wrap(
@@ -72,7 +72,7 @@ class MetadataHandlerTest {
 
     @Test
     @DisplayName("a missing topic comes back as error 3 with zero partitions")
-    void unknownTopicIsError3() {
+    void unknownTopicIsError3() throws Exception {
         BrokerState state = state();
 
         ByteReader r = new ByteReader(ByteBuffer.wrap(
@@ -96,7 +96,7 @@ class MetadataHandlerTest {
 
     @Test
     @DisplayName("allow_auto_topic_creation creates the topic with the default partition count")
-    void autoCreateCreatesTopic() {
+    void autoCreateCreatesTopic() throws Exception {
         BrokerState state = state();
 
         byte[] body = MetadataHandler.handle((short) 8, requestV8(List.of("fresh"), true), state);
@@ -135,7 +135,7 @@ class MetadataHandlerTest {
 
     @Test
     @DisplayName("a null topics array returns every topic, sorted by name")
-    void nullTopicsReturnsAll() {
+    void nullTopicsReturnsAll() throws Exception {
         BrokerState state = state();
         state.topics().create("beta", 1);
         state.topics().create("alpha", 2);
@@ -159,7 +159,7 @@ class MetadataHandlerTest {
 
     @Test
     @DisplayName("v3 request has no auto-create flag, and its response has no epoch or offline replicas")
-    void v3EncodingDiffersFromV8() {
+    void v3EncodingDiffersFromV8() throws Exception {
         BrokerState state = state();
         state.topics().create("alpha", 1);
 

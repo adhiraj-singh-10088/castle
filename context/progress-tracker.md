@@ -4,29 +4,21 @@ Update this file after every meaningful implementation change.
 
 ## Current Phase
 
-- Phase 1 — **Week 5 rows Sat 9 Jan (Heartbeat, LeaveGroup, session expiry, DescribeGroups)
-  and Sun 10 Jan (two consumers, kill one) built in the 29 Dec 21:00 cron**: the
-  membership machine is complete and **Checkpoint 5 is GREEN**. Heartbeat v0–3 answers
-  NONE in STABLE/COMPLETING_REBALANCE and 27 in PREPARING_REBALANCE, refreshing the
-  session deadline; LeaveGroup v0–3 removes members by id, by static group.instance.id
-  (empty member id) or pending KIP-394 id and starts the survivor rebalance; session
-  expiry is a sweep at the head of every coordinator call (injectable clock) so a dead
-  member is removed on the next survivor heartbeat and the survivor rejoins; DescribeGroups
-  v0–4 feeds `kafka-consumer-groups.sh --describe --state/--members --verbose` with state,
-  assignor, member client id/host and assignment. `ConsumerHeartbeatIT` (12 s of polling
-  across two 6000 ms session timeouts with the official KafkaConsumer, AdminClient
-  describe, LeaveGroup→Empty) and `TwoConsumerKillIT` (2 consumers / 4 partitions:
-  graceful close and SIGKILL child-JVM expiry both reassign all four partitions to the
-  survivor, no double assignment) are green. Next: Wed 30 Dec night — W5 Mon 11 Jan
-  (docs/05-rebalance) + W6 Thu 14 Jan (OffsetCommit + OffsetFetch) → the default
-  `--describe` offsets table and consumer resume.
+- Phase 1 — **Week 5 Mon 11 Jan (`docs/05-rebalance.md`) and Week 6 Thu 14 Jan (OffsetCommit
+  v2–7 + OffsetFetch v1–5 + resume-after-restart) built in the 30 Dec 21:00 cron**: the
+  offsets log is live — commits persist to a real magic-2 record-batch log at
+  `<log.dirs>/__consumer_offsets-0/` (compacted at startup, `kafka-dump-log.sh` parses
+  it), `kafka-consumer-groups.sh --describe` shows CURRENT-OFFSET / LOG-END-OFFSET / LAG,
+  and `OffsetResumeIT` proves a consumer resumes at 25 after a broker restart instead of
+  replaying 0. Next: Thu 31 Dec night — W6 Fri 15 Jan (JUnit state-machine tests) + W6
+  Sat 16 Jan (harden) → **Checkpoint 6**.
 
 ## Current Goal
 
-- Week 5 (Tue 5 – Mon 11 Jan): consumer groups I, the membership machine — FindCoordinator,
-  JoinGroup, SyncGroup, Heartbeat, LeaveGroup, session expiry — and the two-consumer
-  kill test (**Checkpoint 5**). Week 4's Checkpoint 4 was met on 27 Dec; Checkpoint 5
-  was met on 29 Dec (one row early).
+- Week 6 (Tue 12 – Mon 18 Jan): consumer groups II — committed offsets, resume across a
+  restart, state-machine tests, hardening — **Checkpoint 6** is the 31 Dec night's target:
+  "two official consumers share partitions, survive one being killed, resume from
+  committed offsets." Week 4's Checkpoint 4 was met on 27 Dec; Checkpoint 5 on 29 Dec.
 
 ## Completed
 
@@ -515,33 +507,216 @@ Update this file after every meaningful implementation change.
 - **Verification:** `mvn -B clean verify` → **BUILD SUCCESS, 179 unit + 17 IT green**
   (46.9 s), `-Xlint:all -Werror` clean.
 
+## Completed (Week 5 Mon 11 Jan docs + Week 6 Thu 14 Jan — built 30 Dec 21:00 cron)
+
+- **W5 Mon 11 Jan — `docs/05-rebalance.md`** (259 lines, same style as docs/04): narrates a
+  rebalance end to end — FindCoordinator → JoinGroup (v4+ KIP-394 79 → join) → pending
+  JoinGroup waiters → completeRebalance (protocol vote, leader election, generation++) →
+  SyncGroup (leader's opaque map relayed, followers wait) → STABLE Heartbeat / 27 in
+  PREPARING → LeaveGroup/session expiry — with the ASCII diagram, the six-API version
+  table, the error-code table (16/22/23/24/25/26/27/79/82), decisions worth defending
+  (broker never assigns; deadline sweep not timer; rebalance vs session timeout; member
+  validation before generation; KIP-394/static; vote rule; LeaveGroup v0–2 vs v3;
+  DescribeGroups has no generation field), and the Checkpoint 5 evidence section.
+- **W6 Thu 14 Jan — OffsetCommit v2–7 persisted to a `__consumer_offsets`-style log,
+  OffsetFetch v1–5, resume across a broker restart** —
+  - **Decision (resolves the tracker's Open Question): the offsets log is a real
+    compacted record-batch log, not a private file format.** `storage/OffsetsLog` owns
+    `<log.dirs>/__consumer_offsets-0/00000000000000000000.log`, a magic-2 record-batch
+    log managed through `LogSegment` (same CRC-32C validation, torn-tail truncation,
+    offset continuity and per-batch fsync as a topic partition; the index is derived
+    state rebuilt on open). Entries are appended one record per batch and fsynced
+    before `append` returns. **Compaction at startup** (`compact()`): replay, keep the
+    last entry per key (byte-identical keys), and if anything was dropped rewrite the
+    log through a temporary segment and atomically rename it over the live log (a crash
+    before the rename leaves the old log intact; the stale index is deleted and
+    rebuilt). One partition — single broker, no hashing needed. No background cleaner
+    thread; the log is one record per key after a restart and grows again with new
+    commits. `kafka-dump-log.sh --print-data-log` parses the file (verified 30 Dec:
+    after two commits for the same key, 286 bytes / 2 batches → 143 bytes / 1 batch
+    `isvalid: true`, `keySize 52 valueSize 22`).
+  - `record/RecordBatchWriter` (src/main): the broker is the producer of its own
+    internal topic (as Kafka's GroupMetadataManager is of `__consumer_offsets`), so it
+    serialises those key/value records as magic-2 batches — producer-supplied batches
+    are still stored verbatim and are never re-serialised. Header fields: baseOffset 0
+    (patched by the log), lastOffsetDelta = n-1, baseTimestamp = maxTimestamp, producer
+    id/epoch/sequence -1, attributes 0, varint record fields, CRC-32C over
+    attributes..end.
+  - `broker/OffsetStore`: the in-memory map (group, topic, partition) → committed
+    offset/leaderEpoch/metadata/commitTimestamp, persisted through `OffsetsLog`. Key
+    bytes = `string group_id | string topic | int32 partition`; value bytes = `int64
+    offset | int32 leader_epoch | string metadata | int64 commit_timestamp` (castle's
+    own internal layout; only castle reads it). `OffsetStore.open(logDir)` replays the
+    log, decodes every entry (malformed entry = failed startup), then compacts; a
+    commit appends + fsyncs before updating the map. Null metadata is normalised to
+    "" (9093 stored null as ""). `BrokerState` opens it eagerly (constructor and
+    `singleBroker` now `throws IOException`, `BrokerConfig.brokerState()` too) and
+    closes it with the partition logs.
+  - `broker/GroupCoordinator.validateOffsetCommit(groupId, generationId, memberId,
+    groupInstanceId)`: Kafka's `validateOffsetCommit` + `doCommitOffsets` state gate,
+    pinned on 9093 + Kafka 3.9 source (30 Dec): empty group id is legal for the offset
+    APIs (no 24); an unknown group accepts generation < 0 (simple commit / admin
+    client) and is registered as Empty, and rejects generation >= 0 with
+    ILLEGAL_GENERATION (22); a known Empty group accepts a simple commit; a known
+    non-empty group rejects a simple commit with UNKNOWN_MEMBER_ID (25); a member commit
+    validates the static instance mapping (unmapped 25, another member's 82) and member
+    id (25) BEFORE the generation (22); COMPLETING_REBALANCE answers 27
+    REBALANCE_IN_PROGRESS; STABLE and PREPARING_REBALANCE accept and refresh the
+    member's session deadline.
+  - `broker/OffsetCommitHandler` (key 8, v2–7): group_id, generation_id, member_id,
+    group_instance_id (v7+), retention_time_ms (v2–4, ignored since Kafka v5),
+    topics[] { name, partitions[] { index, committed_offset, committed_leader_epoch
+    (v6+), committed_metadata nullable } }; response throttle (v3+), topics[] {
+    name, partitions[] { index, error } } — no top-level error. Error precedence per
+    partition (KafkaApis then coordinator then store): unknown topic/partition → 3 and
+    never passed to the coordinator (an all-invalid request does not register the
+    group); then the single coordinator verdict applies to all remaining partitions;
+    then metadata longer than 4096 characters (Kafka's default
+    offset.metadata.max.bytes, compared as String length: 4096 ok, 4097 → 12) →
+    OFFSET_METADATA_TOO_LARGE (12) without storing that partition (siblings still
+    commit). New `protocol/ErrorCode` constant `OFFSET_METADATA_TOO_LARGE(12, false)`
+    (pinned in ErrorCodeTest). Response keeps request topic/partition order (Kafka's
+    own builder merges unknown-topic partitions first; order is not a contract).
+  - `broker/OffsetFetchHandler` (key 9, v1–5): group_id, topics[] { name,
+    partition_indexes[] } (nullable from v2: -1 = all committed partitions); response
+    throttle (v3+), topics[] { name, partitions[] { index, committed_offset,
+    committed_leader_epoch (v5+), metadata, error_code } }, top-level error (v2+,
+    always 0 — one coordinator). Shapes pinned on 9093 (30 Dec): a requested
+    partition with no commit → offset -1, epoch -1 (v5+), metadata "", error 0;
+    null topics → only the group's committed topics/partitions (insertion order);
+    unknown group → empty topics for null, the -1 echo for explicit; empty group id
+    is an ordinary key (commits under "" are fetched back); topic existence is never
+    validated; v1 has no throttle, no top-level error, no leader epoch.
+  - `network/Server` dispatches keys 8 and 9 (advertised since Week 2: OffsetCommit
+    2–7, OffsetFetch 1–5).
+  - Tests: `OffsetCommitHandlerTest` 16 (all versions v2–7 parse/answer; null metadata;
+    unknown topic/partition 3 + group not registered; mixed order; empty group id;
+    malformed count → empty topics; simple commit registers Empty; gen>=0 unknown → 22;
+    simple commit non-empty → 25; STABLE member commit; stale gen 22 / unknown member
+    25 with member-before-generation; COMPLETING 27; PREPARING accepts + heartbeat
+    refresh; static fencing 25/82/0; metadata boundary 4096/4097 and per-partition),
+    `OffsetFetchHandlerTest` 8 (v1 shape; v2–5 guards; null topics; unknown group;
+    empty group id; unknown topic echo; multi-topic order; v1 null topics),
+    `OffsetsLogTest` 8 (append/replay, file is real CRC-valid magic-2 batches, reopen
+    continues, compaction last-per-key + shrinks + temp dir gone, compaction no-op when
+    unique, torn tail truncated, CRC-invalid tail truncated, null key refused),
+    `RecordBatchWriterTest` 5 (round trip, single, null key/value, 300 records wide
+    offsetDelta varints, empty refused), `OffsetResumeIT` 1 (official producer + two
+    official consumers across a broker restart, AdminClient.listConsumerGroupOffsets
+    via OffsetFetch v5), `OffsetTestSupport` shared wire builders. `InProcessCastle`
+    gained `start(Path logDir)` (keeps the directory on close — the restart seam) and a
+    public `deleteRecursively`. Existing handler test set-ups gained `throws Exception`
+    for the now-checked BrokerState constructor.
+  - Verification: `mvn -B clean verify` → **BUILD SUCCESS, 216 unit + 18 IT green**
+    (~41 s), `-Xlint:all -Werror` clean.
+  - **Done-when CLI proof** (castle on 9092 with a scratch log dir — no repo `data/`
+    write; topic `castle-offsets-demo`, 10 records produced): console consumer group
+    `castle-offsets-demo-group --from-beginning --max-messages 5` printed msg-1..msg-5
+    (request log: OffsetFetch v5, ListOffsets v5, **OffsetCommit v7** respBytes 39);
+    `kafka-consumer-groups.sh --describe --group castle-offsets-demo-group` (default
+    table, now working) → `CURRENT-OFFSET 5  LOG-END-OFFSET 10  LAG 5`; castle stopped
+    (SIGTERM) and restarted on the same data dir; the same group's consumer with
+    `--from-beginning --max-messages 5` printed **msg-6..msg-10** (the committed offset
+    wins over auto.offset.reset=earliest: resumed, not replayed); `--describe` → `10 /
+    10 / 0`; second restart compacted the offsets log (286 → 143 bytes); dump:
+    `kafka-dump-log.sh --print-data-log --files .../data/__consumer_offsets-0/00000000000000000000.log`
+    → `baseOffset: 0 lastOffset: 0 count: 1 … magic: 2 … isvalid: true keySize: 52
+    valueSize: 22` with the decoded key string `castle-offsets-demo-group` |
+    `castle-offsets-demo`.
+  - **Observed limitation (recorded as Open Question):** topic metadata is still
+    in-memory (`TopicCatalog`). Immediately after a broker restart, before any client
+    metadata request, `kafka-consumer-groups.sh --describe` failed in
+    `getLogEndOffsets` with UnknownTopicOrPartition (Metadata has no such topic) —
+    while OffsetFetch already answered the durable offset 5. The consumer's own
+    Metadata request (`allow.auto.create.topics` default true) re-created the topic (1
+    partition, matching the demo) and resume worked. Group membership/generation is not
+    persisted either (deliberate: only offsets are durable); a group not yet re-joined
+    describes as Dead while its offsets are intact.
+  - 9093 raw-frame probes (reference Kafka 3.9, 30 Dec): OffsetCommit v2–7 shapes and
+    errors (existing/missing topic, bad partition, empty group id accepted and stored,
+    gen 5 unknown group → 22, metadata 4096/4097 → 0/12, null metadata → ""),
+    OffsetFetch v1–5 shapes (committed, uncommitted, null topics, unknown/empty group,
+    leader epoch only v5, throttle only v3+) and Kafka 3.9 `GroupCoordinator.scala` /
+    `KafkaApis.scala` / `GroupMetadataManager.scala` read for validation order.
+    Reference Kafka and castle were stopped afterwards (ports 9092/9093 closed).
+
 ## In Progress
 
-- Nothing in flight. **Checkpoint 5 is GREEN** (one row early): the membership machine
-  (JoinGroup + SyncGroup + Heartbeat + LeaveGroup + session expiry + DescribeGroups) is
-  built and verified end to end against the official client.
-- Tonight's rows await Bellatrix's review and push (23:30 review).
+- Nothing in flight. Tonight's rows (docs/05-rebalance, OffsetCommit + OffsetFetch)
+  await Bellatrix's review and push (23:30 review).
 
 ## Next Up
 
-- **Wed 30 Dec — W5 Mon 11 Jan (`docs/05-rebalance.md`) + W6 Thu 14 Jan (OffsetCommit
-  v2–7 persisted to a `__consumer_offsets`-style log, OffsetFetch v1–5,
-  resume-after-restart)**. This unblocks the official consumer's post-SyncGroup
-  OffsetFetch and the default `kafka-consumer-groups.sh --describe` offsets table.
-- Then Thu 31 Dec — W6 Fri 15 Jan (JUnit state-machine tests) + W6 Sat 16 Jan (harden)
-  → **Checkpoint 6**.
-- After that: Fri 1 Jan — W6 Sun 17 Jan (README v1) + W6 Mon 18 Jan (docs update).
+- **Thu 31 Dec — W6 Fri 15 Jan (JUnit state-machine tests for join/leave/expire/rebalance
+  — six transitions) + W6 Sat 16 Jan (harden what the kill tests exposed; "rebalance
+  completes in under 3× session timeout") → Checkpoint 6**: two official consumers share
+  partitions, survive one being killed, resume from committed offsets.
+- Then Fri 1 Jan — W6 Sun 17 Jan (README v1; the two-consumer demo video is Adhiraj's)
+  + W6 Mon 18 Jan (docs update + applications, Adhiraj's).
+- After that: Sat 2 Jan — W7 Thu 21 Jan (multi-broker + Metadata) + W7 Fri 22 Jan
+  (follower fetcher).
 - Expand `docs/01-protocol-codec.md` and `docs/01-why-log-over-queue.md` into README
   prose (the numbering clash noted on 21 Dec suggests the design-chapter numbers may
   be renumbered before then).
 
 ## Open Questions
 
-- Whether the offsets log should be a real compacted topic or a plain append-only file with periodic rewrite. Decide before Week 6 (tomorrow's row builds it; the default `kafka-consumer-groups.sh --describe` offset table and consumer resume both wait on OffsetFetch).
+- **Topic metadata does not survive a restart (observed 30 Dec).** `TopicCatalog` is
+  in-memory: after a broker restart, `kafka-consumer-groups.sh --describe` fails in
+  `getLogEndOffsets` with UnknownTopicOrPartition for a group whose committed offsets
+  are intact, until a client's Metadata request auto-creates the topic (default
+  `num.partitions` = 1 — a 4-partition topic would come back as 1). Consumer resume is
+  unaffected because the KafkaConsumer's own metadata request auto-creates. The
+  architecture says state is rebuilt by scanning files on startup — decide whether to
+  rebuild the topic catalog (name + max partition index) from the `<topic>-<partition>`
+  log dirs, ideally in the W6 Sat 16 Jan harden row or before README v1. Not built in
+  the 30 Dec offsets row.
 - ~~Exact fsync default~~ **Resolved 27 Dec**: per batch, documented under Architecture Decisions and docs/03-write-path.md.
 - **Observed 26 Dec (not tonight's row):** raw comparing castle's stored batch against reference Kafka 3.9, the batch header's `partitionLeaderEpoch` bytes differ — castle stores the producer's `-1` verbatim, Kafka 3.9's copy shows `0`. Castle never rewrites this field (it owns only baseOffset); check whether any tooling or later replication row needs the leader epoch stamped on append.
 
 ## Architecture Decisions
+
+- **The offsets log is a real compacted record-batch log, compacted at startup** (30 Dec;
+  resolved the Week 5 open question against a private append-only file). `storage/OffsetsLog`
+  keeps `<log.dirs>/__consumer_offsets-0/00000000000000000000.log` as magic-2 record
+  batches managed through `LogSegment` — the same CRC-32C validation, torn-tail truncation
+  and per-batch fsync as a topic partition — so the recovery walk and the dump tooling
+  work on it unchanged (`kafka-dump-log.sh` reads it: `magic: 2`, `isvalid: true`).
+  Records are written by `record/RecordBatchWriter` in src/main because the broker is the
+  producer of its own internal topic (Kafka's GroupMetadataManager is the producer of
+  `__consumer_offsets`); producer batches are still stored verbatim and never
+  re-serialised. Key bytes: `string group | string topic | int32 partition`; value bytes:
+  `int64 offset | int32 leader_epoch | string metadata | int64 commit_timestamp`
+  (`broker/OffsetStore` owns the meaning; null metadata is stored as ""). One partition
+  (single broker; Kafka hashes across 50). Every commit appends one fsynced batch before
+  it is acknowledged. **Compaction:** `OffsetsLog.compact()` runs at startup — replay,
+  keep the last entry per key, and only if a duplicate was dropped rewrite the log via a
+  temporary segment and one atomic rename over the old file (crash before rename = old
+  log intact; stale index deleted and rebuilt). No background cleaner thread; the log is
+  one record per key after a restart and grows until the next one. Trade-off accepted:
+  intra-run the log grows per commit, not per key.
+
+- **OffsetCommit/OffsetFetch follow Kafka's validation and shapes, probed on 9093** (30
+  Dec). `GroupCoordinator.validateOffsetCommit` mirrors Kafka's `validateOffsetCommit` +
+  `doCommitOffsets` state gate: empty group id is legal for the offset APIs (no 24); an
+  unknown group accepts a commit with generation < 0 (simple consumer/admin) and is
+  registered as Empty, and rejects generation >= 0 with ILLEGAL_GENERATION (22); a known
+  Empty group accepts a simple commit; a non-empty group rejects one with
+  UNKNOWN_MEMBER_ID (25); a member commit checks the static instance mapping (25/82)
+  and member id (25) BEFORE the generation (22); COMPLETING_REBALANCE answers 27; STABLE
+  and PREPARING_REBALANCE accept and refresh the session deadline. `OffsetCommitHandler`
+  (key 8, v2–7) keeps Kafka's error precedence per partition: unknown topic/partition
+  (3, rejected before the coordinator so an all-invalid request never registers the
+  group) → the coordinator verdict → metadata over 4096 characters (12
+  OFFSET_METADATA_TOO_LARGE; Kafka compares String length; 4096 accepted) → stored.
+  `OffsetFetchHandler` (key 9, v1–5) answers uncommitted partitions as
+  `(-1, -1, "", 0)`, null topics (v2+) as only the group's committed partitions,
+  unknown groups as empty / the -1 echo, never validates topic existence, and guards
+  throttle (v3+), leader epoch (v5+) and the top-level error (v2+, always 0). Response
+  topic order is request order (Kafka's own merge order is an artifact, not contract).
+  Only offsets are durable: membership, generation and assignment stay in memory, so a
+  group that has not re-joined after a restart describes as Dead while its offsets are
+  intact.
 
 - **Every group key resolves to this broker; transaction lookups do not** (28 Dec).
   `FindCoordinator v0–2`: key_type 0 (group) → error 0, node 1, this broker's host/port,
@@ -809,3 +984,28 @@ Update this file after every meaningful implementation change.
   columns time out until Week 6 OffsetFetch. Castle and the reference broker were
   stopped afterwards (ports 9092/9093 closed). `mvn -B clean verify`: 179 unit + 17 IT
   green, BUILD SUCCESS (46.9 s).
+- **30 Dec 2026 21:00 cron — Week 5 Mon 11 Jan (`docs/05-rebalance.md`) + Week 6 Thu 14
+  Jan (OffsetCommit v2–7 + OffsetFetch v1–5 + resume across a broker restart) built.**
+  New: `storage/OffsetsLog` (real magic-2 record-batch log at
+  `<log.dirs>/__consumer_offsets-0/`, LogSegment recovery, per-batch fsync, startup
+  compaction via temp file + atomic rename), `record/RecordBatchWriter` (src/main: the
+  broker is the producer of its own internal topic), `broker/OffsetStore` (in-memory
+  map + key/value codec), `broker/OffsetCommitHandler` (key 8), `broker/OffsetFetchHandler`
+  (key 9), `GroupCoordinator.validateOffsetCommit`, `ErrorCode.OFFSET_METADATA_TOO_LARGE`
+  (12), `Server` dispatch 8/9, `BrokerState` eager OffsetStore (constructor + singleBroker
+  now `throws IOException`, `BrokerConfig.brokerState()` too). Tests: OffsetCommitHandlerTest
+  16, OffsetFetchHandlerTest 8, OffsetsLogTest 8, RecordBatchWriterTest 5, OffsetResumeIT 1;
+  existing handler test setUp signatures +`throws Exception`. Reference Kafka on 9093 was
+  started for OffsetCommit/OffsetFetch raw-frame probes (and Kafka 3.9 GroupCoordinator/
+  KafkaApis/GroupMetadataManager source read) and stopped again. Castle ran on 9092 with
+  a scratch log dir (no repo `data/` write; topic `castle-offsets-demo`): console consumer
+  group `castle-offsets-demo-group` read msg-1..5, committed (OffsetCommit v7), default
+  `kafka-consumer-groups.sh --describe` showed CURRENT-OFFSET 5 / LOG-END-OFFSET 10 / LAG 5;
+  SIGTERM, restart on the same dir, same group consumer printed msg-6..msg-10 (resumed,
+  not replayed), describe 10/10/0; second restart compacted the offsets log 286 → 143
+  bytes; `kafka-dump-log.sh --print-data-log` read `__consumer_offsets-0/…log` with
+  `isvalid: true`, `magic: 2`, `count: 1`. Castle stopped with SIGTERM (ports 9092/9093
+  closed). Observed: topic metadata in-memory → describe right after restart errors
+  UnknownTopicOrPartition until a consumer's Metadata auto-creates the topic (recorded
+  as an Open Question). `mvn -B clean verify`: 216 unit + 18 IT green, BUILD SUCCESS
+  (~41 s).

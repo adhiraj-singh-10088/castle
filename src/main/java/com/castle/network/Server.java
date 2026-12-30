@@ -15,6 +15,8 @@ import com.castle.broker.JoinGroupReply;
 import com.castle.broker.LeaveGroupHandler;
 import com.castle.broker.ListOffsetsHandler;
 import com.castle.broker.MetadataHandler;
+import com.castle.broker.OffsetCommitHandler;
+import com.castle.broker.OffsetFetchHandler;
 import com.castle.broker.ProduceHandler;
 import com.castle.broker.ProduceReply;
 import com.castle.broker.SyncGroupHandler;
@@ -241,6 +243,8 @@ public final class Server implements AutoCloseable {
             };
             case 2 -> new Dispatch.Answer(ResponseBody.of(ListOffsetsHandler.handle(apiVersion, body, state)));
             case 3 -> new Dispatch.Answer(ResponseBody.of(MetadataHandler.handle(apiVersion, body, state)));
+            case 8 -> new Dispatch.Answer(ResponseBody.of(OffsetCommitHandler.handle(apiVersion, body, state)));
+            case 9 -> new Dispatch.Answer(ResponseBody.of(OffsetFetchHandler.handle(apiVersion, body, state)));
             case 10 -> new Dispatch.Answer(ResponseBody.of(FindCoordinatorHandler.handle(apiVersion, body, state)));
             case 11 -> switch (JoinGroupHandler.handle(apiVersion, body, state,
                     header.clientId(), clientHost(socket))) {

@@ -23,7 +23,7 @@ class CreateTopicsHandlerTest {
     @TempDir
     Path tmp;
 
-    private BrokerState state() {
+    private BrokerState state() throws Exception {
         return BrokerState.singleBroker("127.0.0.1", 9092, tmp);
     }
 
@@ -43,7 +43,7 @@ class CreateTopicsHandlerTest {
 
     @Test
     @DisplayName("creates the topic with the requested partition count")
-    void createsTopic() {
+    void createsTopic() throws Exception {
         BrokerState state = state();
 
         ByteReader r = new ByteReader(ByteBuffer.wrap(CreateTopicsHandler.handle(
@@ -62,7 +62,7 @@ class CreateTopicsHandlerTest {
 
     @Test
     @DisplayName("a duplicate name gets error 36 with a message")
-    void duplicateIsError36() {
+    void duplicateIsError36() throws Exception {
         BrokerState state = state();
         state.topics().create("demo", 1);
 
@@ -77,7 +77,7 @@ class CreateTopicsHandlerTest {
 
     @Test
     @DisplayName("validate_only answers NONE but does not create anything")
-    void validateOnlyDoesNotCreate() {
+    void validateOnlyDoesNotCreate() throws Exception {
         BrokerState state = state();
 
         ByteReader r = new ByteReader(ByteBuffer.wrap(CreateTopicsHandler.handle(
@@ -92,7 +92,7 @@ class CreateTopicsHandlerTest {
 
     @Test
     @DisplayName("replication factor 2 is refused on a single-broker cluster")
-    void badReplicationFactorIsError38() {
+    void badReplicationFactorIsError38() throws Exception {
         BrokerState state = state();
 
         ByteReader r = new ByteReader(ByteBuffer.wrap(CreateTopicsHandler.handle(

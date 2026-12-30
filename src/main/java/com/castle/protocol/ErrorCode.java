@@ -24,6 +24,7 @@ public enum ErrorCode {
     CORRUPT_MESSAGE(2, true),
     UNKNOWN_TOPIC_OR_PARTITION(3, true),
     REQUEST_TIMED_OUT(7, true),
+    OFFSET_METADATA_TOO_LARGE(12, false),
     NOT_COORDINATOR(16, true),
     INVALID_REQUIRED_ACKS(21, false),
     ILLEGAL_GENERATION(22, false),

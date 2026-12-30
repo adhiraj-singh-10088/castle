@@ -41,7 +41,7 @@ class JoinGroupHandlerTest {
     private BrokerState state;
 
     @BeforeEach
-    void setUp() {
+    void setUp() throws Exception {
         state = BrokerState.singleBroker("127.0.0.1", 0, tmp);
     }
 

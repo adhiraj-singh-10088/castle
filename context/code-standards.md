@@ -36,7 +36,7 @@
 
 ## Data and Storage
 
-- Record batches are stored verbatim. The broker never re-serialises a batch it received.
+- Record batches are stored verbatim. The broker never re-serialises a batch it received. (The broker does write the records of its own internal offsets topic as magic-2 batches — it is that topic's producer — with the same format and CRC; producer-supplied data batches are never touched.)
 - The offset index is derived state: if it is deleted, the broker must be able to rebuild it by scanning the log.
 - fsync is a policy, not an assumption. The configured policy is logged at startup and documented in the README.
 - Anything written to disk must survive a `kill -9` at any instruction boundary, or be detectably truncated on recovery.

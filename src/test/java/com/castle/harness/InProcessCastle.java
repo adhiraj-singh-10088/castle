@@ -30,13 +30,27 @@ public final class InProcessCastle implements AutoCloseable {
     private final Thread serverThread;
     private final int port;
     private final Path logDir;
+    private final boolean deleteLogDirOnClose;
 
+    /** A fresh throwaway log directory that {@link #close()} removes. */
     public static InProcessCastle start() throws Exception {
+        return start(Files.createTempDirectory("castle-it-"), true);
+    }
+
+    /**
+     * A broker over an existing log directory that {@link #close()} leaves in place —
+     * the restart seam: close one broker, start another on the same {@code logDir}, and
+     * see what survived on disk (offsets, partition logs).
+     */
+    public static InProcessCastle start(Path logDir) throws Exception {
+        return start(logDir, false);
+    }
+
+    private static InProcessCastle start(Path logDir, boolean deleteLogDirOnClose) throws Exception {
         int port;
         try (ServerSocket probe = new ServerSocket(0)) {
             port = probe.getLocalPort();
         }
-        Path logDir = Files.createTempDirectory("castle-it-");
         BrokerState state = BrokerState.singleBroker("127.0.0.1", port, logDir);
         Server server = new Server(state);
         Thread serverThread = Thread.ofVirtual().start(() -> {
@@ -52,7 +66,7 @@ public final class InProcessCastle implements AutoCloseable {
             }
             Thread.sleep(20);
         }
-        return new InProcessCastle(state, server, serverThread, port, logDir);
+        return new InProcessCastle(state, server, serverThread, port, logDir, deleteLogDirOnClose);
     }
 
     /** True once the server's listener answers a connect — the "start finished" signal. */
@@ -65,12 +79,14 @@ public final class InProcessCastle implements AutoCloseable {
         }
     }
 
-    private InProcessCastle(BrokerState state, Server server, Thread serverThread, int port, Path logDir) {
+    private InProcessCastle(BrokerState state, Server server, Thread serverThread, int port, Path logDir,
+            boolean deleteLogDirOnClose) {
         this.state = state;
         this.server = server;
         this.serverThread = serverThread;
         this.port = port;
         this.logDir = logDir;
+        this.deleteLogDirOnClose = deleteLogDirOnClose;
     }
 
     /** The bootstrap string an official client takes: {@code host:port}. */
@@ -101,10 +117,13 @@ public final class InProcessCastle implements AutoCloseable {
             Thread.currentThread().interrupt(); // keep the flag; never swallow it
         }
         state.close();
-        deleteRecursively(logDir);
+        if (deleteLogDirOnClose) {
+            deleteRecursively(logDir);
+        }
     }
 
-    private static void deleteRecursively(Path dir) throws IOException {
+    /** Removes a log directory tree — for ITs that started brokers over a directory they own. */
+    public static void deleteRecursively(Path dir) throws IOException {
         if (!Files.exists(dir)) {
             return;
         }

@@ -51,7 +51,7 @@ class ProduceHandlerTest {
     private BrokerState state;
 
     @BeforeEach
-    void setUp() {
+    void setUp() throws Exception {
         state = BrokerState.singleBroker("127.0.0.1", 9092, tmp);
         state.topics().create("demo", 1);
     }

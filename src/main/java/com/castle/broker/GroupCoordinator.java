@@ -61,6 +61,15 @@ import java.util.function.LongSupplier;
  * STABLE — the subscription metadata and assignment blob. Non-stable states carry
  * empty metadata/assignment, as Kafka does.
  *
+ * <p><b>OffsetCommit validation (Week 6).</b> {@link #validateOffsetCommit} answers
+ * whether a commit is allowed for a group's current state and membership, in Kafka's
+ * order: a group that does not exist accepts a simple commit (generation &lt; 0) and is
+ * registered as Empty; a member commit checks the member (25/82) before the generation
+ * (22); an Empty group accepts a simple commit; a non-empty group rejects a simple
+ * commit (25); COMPLETING_REBALANCE answers 27; STABLE and PREPARING_REBALANCE accept
+ * and refresh the member's session deadline. The offsets themselves are stored by
+ * {@link OffsetStore}; this class only decides whether the commit may happen.
+ *
  * <p><b>Scope cuts.</b> One broker, so every group key resolves to this node (and
  * transaction coordinator lookups get NOT_COORDINATOR, matching InitProducerId).
  */
@@ -699,6 +708,79 @@ public final class GroupCoordinator {
             results.add(new LeaveMemberResult(memberId, instanceId, error));
         }
         return new LeaveResult(ErrorCode.NONE, results);
+    }
+
+    // ---- OffsetCommit validation (Week 6) --------------------------------------------
+
+    /**
+     * Kafka's {@code validateOffsetCommit} + the state gate of {@code doCommitOffsets}:
+     * may this OffsetCommit be stored? Pure validation plus two Kafka side effects — a
+     * simple commit (generation &lt; 0, no member identity) on an unknown group registers
+     * the group as Empty, and an accepted commit in STABLE or PREPARING_REBALANCE
+     * refreshes the member's session deadline.
+     *
+     * <p>Semantics pinned on reference Kafka 3.9 (9093, 30 Dec): empty group ids are
+     * legal for the offset APIs (no INVALID_GROUP_ID); an unknown group accepts a
+     * generation &lt; 0 commit (22 otherwise); a known Empty group accepts it; a known
+     * non-empty group rejects a simple commit with 25; a member commit validates the
+     * static instance mapping and member id (25/82) BEFORE the generation (22);
+     * COMPLETING_REBALANCE answers 27 REBALANCE_IN_PROGRESS; commits are still accepted
+     * during PREPARING_REBALANCE (the consumer learns of the rebalance from the next
+     * heartbeat, as Kafka's comment says).
+     */
+    public synchronized ErrorCode validateOffsetCommit(String groupId, int generationId,
+            String memberId, String groupInstanceId) {
+        expireExpiredMembers();
+        String gid = nullToEmpty(groupId);
+        String mid = nullToEmpty(memberId);
+        Group group = groups.get(gid);
+        if (group == null) {
+            if (generationId < 0) {
+                // The group is not relying on Kafka for group management: allow the commit
+                // and register the group as Empty, as Kafka's addGroup(new GroupMetadata(...,
+                // Empty, ...)) does — describe/list then see a group with offsets.
+                groups.put(gid, new Group(gid));
+                return ErrorCode.NONE;
+            }
+            return ErrorCode.ILLEGAL_GENERATION;
+        }
+        if (generationId < 0 && group.state == State.EMPTY) {
+            return ErrorCode.NONE;
+        }
+        if (generationId >= 0 || !mid.isEmpty() || groupInstanceId != null) {
+            ErrorCode memberError = validateCurrentMember(group, mid, groupInstanceId);
+            if (memberError != ErrorCode.NONE) {
+                return memberError;
+            }
+            if (generationId != group.generationId) {
+                return ErrorCode.ILLEGAL_GENERATION;
+            }
+        } else if (group.state != State.EMPTY) {
+            // When the group is non-empty only members may commit offsets.
+            return ErrorCode.UNKNOWN_MEMBER_ID;
+        }
+        if (group.state == State.COMPLETING_REBALANCE) {
+            return ErrorCode.REBALANCE_IN_PROGRESS;
+        }
+        if (group.state == State.STABLE || group.state == State.PREPARING_REBALANCE) {
+            Member member = group.members.get(mid);
+            if (member != null) {
+                refreshHeartbeat(member);
+            }
+        }
+        return ErrorCode.NONE;
+    }
+
+    /** Kafka's validateCurrentMember: static instance mapping first, then the member id. */
+    private static ErrorCode validateCurrentMember(Group group, String memberId, String groupInstanceId) {
+        if (groupInstanceId != null) {
+            String current = group.staticMemberId(groupInstanceId);
+            if (current == null) {
+                return ErrorCode.UNKNOWN_MEMBER_ID;
+            }
+            return current.equals(memberId) ? ErrorCode.NONE : ErrorCode.FENCED_INSTANCE_ID;
+        }
+        return group.members.containsKey(memberId) ? ErrorCode.NONE : ErrorCode.UNKNOWN_MEMBER_ID;
     }
 
     // ---- DescribeGroups ----------------------------------------------------------------
