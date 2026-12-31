@@ -11,9 +11,10 @@ import java.util.concurrent.atomic.AtomicLong;
  * Identity and shared state for the single broker this process runs: who it is, what
  * topics exist, where the partition logs live, and the delayed-response watch list.
  *
- * <p>Topic metadata is still in memory (it is rebuilt from clients asking again);
- * record data is on disk, behind {@link PartitionLogs}. Closing the state closes the
- * open partition logs — the owner of a {@code BrokerState} is the one that stops it.
+ * <p>Topic metadata is in memory but rebuilt from the partition directories at startup
+ * ({@link TopicCatalog#rebuild}); record data is on disk, behind {@link PartitionLogs}.
+ * Closing the state closes the open partition logs — the owner of a {@code BrokerState}
+ * is the one that stops it.
  */
 public final class BrokerState implements Closeable {
 
@@ -38,12 +39,26 @@ public final class BrokerState implements Closeable {
         this.logs = logs;
         // The offsets log is opened eagerly so startup replays and compacts it before the
         // broker answers anything — a corrupt offsets log fails the start, not a request.
-        this.offsets = OffsetStore.open(logs.logDir());
+        // The partition logs are already ours at this point, so a failed open closes them
+        // before rethrowing: a failing constructor must not leak their channels.
+        OffsetStore opened;
+        try {
+            opened = OffsetStore.open(logs.logDir());
+        } catch (IOException | RuntimeException failed) {
+            try {
+                logs.close();
+            } catch (IOException closeFailure) {
+                failed.addSuppressed(closeFailure);
+            }
+            throw failed;
+        }
+        this.offsets = opened;
     }
 
     /** The only broker in the cluster: node 1, itself the controller, one default partition. */
     public static BrokerState singleBroker(String host, int port, Path logDir) throws IOException {
-        return new BrokerState(1, host, port, "castle-local-0001", new TopicCatalog(1), new PartitionLogs(logDir));
+        return new BrokerState(1, host, port, "castle-local-0001",
+                TopicCatalog.rebuild(logDir, 1), new PartitionLogs(logDir));
     }
 
     public int nodeId() {

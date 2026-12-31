@@ -7,10 +7,16 @@ import org.apache.kafka.clients.admin.MemberDescription;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRebalanceListener;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.clients.consumer.OffsetAndMetadata;
+import org.apache.kafka.clients.producer.KafkaProducer;
+import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.ConsumerGroupState;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.serialization.StringDeserializer;
+import org.apache.kafka.common.serialization.StringSerializer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -23,10 +29,13 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -36,14 +45,18 @@ import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * W5 Sun 10 Jan — two official KafkaConsumers, four partitions, kill one: the
- * reassignment observed and no partition ever double-assigned.
+ * reassignment observed and no partition ever double-assigned. Hardened in W6 Sat 16 Jan:
+ * the kill-to-reassignment time is asserted to finish in under 3× the session timeout,
+ * and a third scenario proves the survivor resumes the dead member's partitions from its
+ * committed offsets (Checkpoint 6: share partitions, survive a kill, resume committed).
  *
- * <p>Two scenarios:
+ * <p>Three scenarios:
  * <ul>
  *   <li><b>graceful close</b>: consumer B closes — LeaveGroup v3 — and the survivor A
  *       rejoins one generation later with all four partitions;</li>
@@ -51,16 +64,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *       com.castle.harness.KillableConsumer}) and is SIGKILLed — no LeaveGroup. B's
  *       session expires after 6000 ms; A's next Heartbeat gets
  *       REBALANCE_IN_PROGRESS (27), A rejoins, and the surviving consumer takes all
- *       four partitions.</li>
+ *       four partitions — measured against the 3× session-timeout budget;</li>
+ *   <li><b>kill -9 with committed offsets</b>: both members consume and commit
+ *       (0–9 then 10–19 on every partition); B is killed; A takes over B's partitions
+ *       at B's committed offset 20 and never replays the records B had committed.</li>
  * </ul>
- * Both assert the stable split first: two consumers, two partitions each, disjoint,
- * union = all four — and that the reassigned set is only handed over after the other
- * consumer has left/died. DescribeGroups is verified through the official AdminClient
- * (which is the {@code kafka-consumer-groups.sh --describe} read path).
- *
- * <p>OffsetFetch (key 9) arrives in Week 6, so every poll may throw a retriable
- * disconnect after SyncGroup; the poll loops retry, and the heartbeat thread keeps the
- * membership alive.
+ * Both kill scenarios assert the stable split first: two consumers, two partitions each,
+ * disjoint, union = all four — and that the reassigned set is only handed over after the
+ * other consumer has left/died. DescribeGroups is verified through the official
+ * AdminClient (which is the {@code kafka-consumer-groups.sh --describe} read path).
  *
  * <p>Run with: {@code mvn verify} (failsafe).
  */
@@ -69,6 +81,10 @@ class TwoConsumerKillIT {
     private static final String TOPIC = "it-two-consumers";
     private static final int PARTITIONS = 4;
     private static final String GROUP = "it-two-consumers-group";
+    /** The consumers' session.timeout.ms in both processes (PollingConsumer and KillableConsumer). */
+    private static final int SESSION_TIMEOUT_MS = 6000;
+    /** The Done-when of the W6 Sat 16 Jan harden row: rebalance under 3× session timeout. */
+    private static final long REBALANCE_BUDGET_MS = 3L * SESSION_TIMEOUT_MS;
 
     private InProcessCastle castle;
     private AdminClient admin;
@@ -213,13 +229,7 @@ class TwoConsumerKillIT {
             assertTrue(a.assigned.await(20, TimeUnit.SECONDS), "A was never assigned");
             assertEquals(allPartitions(), a.latest(), "a lone consumer owns all four partitions");
 
-            child = new ProcessBuilder(resolveJava(),
-                    "-cp", System.getProperty("java.class.path"),
-                    "com.castle.harness.KillableConsumer",
-                    castle.bootstrap(), GROUP, TOPIC, assignmentFile.toString())
-                    .redirectErrorStream(true)
-                    .redirectOutput(ProcessBuilder.Redirect.to(childOutput.toFile()))
-                    .start();
+            child = startChild(assignmentFile, childOutput);
             final Process childProcess = child;
 
             waitUntil(() -> {
@@ -242,7 +252,8 @@ class TwoConsumerKillIT {
             int generationBefore = a.generation();
             assertDescribeHasSplit(GROUP, describe(GROUP), splitA, splitB, "before the kill");
 
-            // SIGKILL: the child sends no LeaveGroup. Its session expires after 6000 ms.
+            // SIGKILL: the child sends no LeaveGroup. Its session expires after SESSION_TIMEOUT_MS.
+            long killedAt = System.nanoTime();
             childProcess.destroyForcibly();
             assertTrue(childProcess.waitFor(10, TimeUnit.SECONDS), "child did not die");
             assertNotEquals(0, childProcess.exitValue(), "a SIGKILLed process must not exit cleanly");
@@ -250,12 +261,97 @@ class TwoConsumerKillIT {
             waitUntil(() -> a.latest().equals(allPartitions()), 25_000,
                     "A never took all four partitions after the kill; A latest=" + a.latest()
                             + "\n" + a.transcript());
+            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - killedAt);
+            System.out.println("kill-to-reassignment: " + elapsedMs + " ms (3x session timeout budget: "
+                    + REBALANCE_BUDGET_MS + " ms)");
+            assertRebalanceWithinBudget(elapsedMs, "kill -9 test");
             assertTrue(a.generation() > generationBefore, "reassignment bumps the generation");
             ConsumerGroupDescription after = describe(GROUP);
             assertEquals(ConsumerGroupState.STABLE, after.state());
             assertEquals(1, after.members().size(), "only the survivor remains");
             assertEquals(allPartitions(),
                     after.members().iterator().next().assignment().topicPartitions());
+        } finally {
+            if (child != null && child.isAlive()) {
+                child.destroyForcibly();
+                child.waitFor(5, TimeUnit.SECONDS);
+            }
+            a.stop();
+        }
+    }
+
+    @Test
+    @DisplayName("kill -9 one of two consumers: the survivor resumes the dead member's partitions from its committed offsets")
+    void killedConsumerResumesFromCommittedOffsets() throws Exception {
+        final int beforeKill = 10;
+        final int afterKill = 5;
+        final int resumedAt = beforeKill + 10;          // 20 — both members commit here before the kill
+        final int finalOffset = resumedAt + afterKill;  // 25 — A commits here after resuming
+        produceRange(0, beforeKill);
+
+        PollingConsumer a = new PollingConsumer(castle.bootstrap(), GROUP, TOPIC, "consumer-a", true);
+        Process child = null;
+        Path childOutput = tmp.resolve("child-resume.out");
+        Path assignmentFile = tmp.resolve("child-resume-assignment.txt");
+        try {
+            // A alone owns all four partitions, reads 0..9 on each and commits 10 on each.
+            assertTrue(a.assigned.await(20, TimeUnit.SECONDS), "A was never assigned");
+            assertEquals(allPartitions(), a.latest(), "a lone consumer owns all four partitions");
+            waitUntil(() -> allPartitionsCommittedAt(beforeKill), 20_000,
+                    "A never committed offset 10 on all four partitions: " + committedOffsetsQuietly());
+
+            child = startChild(assignmentFile, childOutput);
+            final Process childProcess = child;
+            waitUntil(() -> isStableSplit(a.latest(), readAssignment(assignmentFile)), 20_000,
+                    "never reached a 2/2 split with the child consumer; A latest=" + a.latest()
+                            + " child assignment=" + readQuietly(assignmentFile)
+                            + "\nchild output:\n" + readQuietly(childOutput)
+                            + "\n" + a.transcript());
+            Set<TopicPartition> splitA = a.latest();
+            Set<TopicPartition> splitB = readAssignment(assignmentFile);
+            assertTrue(java.util.Collections.disjoint(splitA, splitB), "initial split disjoint");
+            assertDescribeHasSplit(GROUP, describe(GROUP), splitA, splitB, "after the split");
+
+            // Each member reads 10..19 on its two partitions and commits 20 on them.
+            produceRange(beforeKill, resumedAt);
+            waitUntil(() -> allPartitionsCommittedAt(resumedAt), 20_000,
+                    "the group never committed offset 20 on all four partitions: "
+                            + committedOffsetsQuietly());
+
+            // B dies mid-stream; its committed offsets (20) are durable in the offsets log.
+            long killedAt = System.nanoTime();
+            childProcess.destroyForcibly();
+            assertTrue(childProcess.waitFor(10, TimeUnit.SECONDS), "child did not die");
+            waitUntil(() -> a.latest().equals(allPartitions()), 25_000,
+                    "A never took over the dead member's partitions; A latest=" + a.latest()
+                            + "\n" + a.transcript() + "\nchild output:\n" + readQuietly(childOutput));
+            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - killedAt);
+            System.out.println("kill-to-reassignment (resume scenario): " + elapsedMs
+                    + " ms (3x session timeout budget: " + REBALANCE_BUDGET_MS + " ms)");
+            assertRebalanceWithinBudget(elapsedMs, "kill/resume test");
+
+            // Fresh records past the committed offset: A must read 20..24 on every
+            // partition — and on B's old partitions must never replay 0..19.
+            produceRange(resumedAt, finalOffset);
+            waitUntil(() -> a.receivedOnAllPartitions(resumedAt, finalOffset), 20_000,
+                    "A never read the post-takeover records on all partitions: " + a.offsetsSummary());
+            for (TopicPartition dead : splitB) {
+                Set<Long> got = a.offsets(dead.partition());
+                for (long offset = resumedAt; offset < finalOffset; offset++) {
+                    assertTrue(got.contains(offset),
+                            "missing resumed offset " + offset + " on " + dead + ": " + got);
+                }
+                // A consumed 0..9 on every partition before the split, so those are expected
+                // in its history; the dead member's committed range 10..19 must never come
+                // back. Without the committed-offset resume, A would replay 0..19 again.
+                for (long offset = beforeKill; offset < resumedAt; offset++) {
+                    assertFalse(got.contains(offset),
+                            "A replayed offset " + offset + " that the dead member had already committed on "
+                                    + dead + ": " + got);
+                }
+            }
+            waitUntil(() -> allPartitionsCommittedAt(finalOffset), 20_000,
+                    "A never committed past the resumed offsets: " + committedOffsetsQuietly());
         } finally {
             if (child != null && child.isAlive()) {
                 child.destroyForcibly();
@@ -279,7 +375,88 @@ class TwoConsumerKillIT {
         }
     }
 
-    /** An official KafkaConsumer polled on a virtual thread, tolerating OffsetFetch's Week-6 disconnect. */
+    private Process startChild(Path assignmentFile, Path output) throws IOException {
+        return new ProcessBuilder(resolveJava(),
+                "-cp", System.getProperty("java.class.path"),
+                "com.castle.harness.KillableConsumer",
+                castle.bootstrap(), GROUP, TOPIC, assignmentFile.toString())
+                .redirectErrorStream(true)
+                .redirectOutput(ProcessBuilder.Redirect.to(output.toFile()))
+                .start();
+    }
+
+    private static Set<TopicPartition> readAssignment(Path file) {
+        if (!Files.exists(file)) {
+            return Set.of();
+        }
+        try {
+            return parseAssignment(Files.readString(file));
+        } catch (IOException | RuntimeException notYet) {
+            return Set.of();
+        }
+    }
+
+    /** Produces {@code p<partition>-v<offset>} for offsets {@code from..to-1} on every partition. */
+    private void produceRange(int from, int to) {
+        Properties props = new Properties();
+        props.put("bootstrap.servers", castle.bootstrap());
+        props.put("key.serializer", StringSerializer.class.getName());
+        props.put("value.serializer", StringSerializer.class.getName());
+        props.put("acks", "all");
+        try (KafkaProducer<String, String> producer = new KafkaProducer<>(props)) {
+            for (int partition = 0; partition < PARTITIONS; partition++) {
+                for (int offset = from; offset < to; offset++) {
+                    producer.send(new ProducerRecord<>(TOPIC, partition,
+                            "p" + partition + "-k" + offset, "p" + partition + "-v" + offset));
+                }
+            }
+            producer.flush();
+        }
+    }
+
+    /** The group's committed offsets through the official AdminClient (OffsetFetch). */
+    private Map<TopicPartition, Long> committedOffsets() throws Exception {
+        Map<TopicPartition, OffsetAndMetadata> committed = admin
+                .listConsumerGroupOffsets(GROUP).partitionsToOffsetAndMetadata()
+                .get(10, TimeUnit.SECONDS);
+        Map<TopicPartition, Long> offsets = new HashMap<>();
+        for (Map.Entry<TopicPartition, OffsetAndMetadata> entry : committed.entrySet()) {
+            offsets.put(entry.getKey(), entry.getValue().offset());
+        }
+        return offsets;
+    }
+
+    private boolean allPartitionsCommittedAt(long expectedOffset) {
+        try {
+            Map<TopicPartition, Long> committed = committedOffsets();
+            for (TopicPartition tp : allPartitions()) {
+                Long offset = committed.get(tp);
+                if (offset == null || offset.longValue() != expectedOffset) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (Exception notYet) {
+            return false;
+        }
+    }
+
+    private String committedOffsetsQuietly() {
+        try {
+            return committedOffsets().toString();
+        } catch (Exception unavailable) {
+            return "<unavailable: " + unavailable + ">";
+        }
+    }
+
+    /** The harden row's Done-when: a rebalance completes in under 3× the session timeout. */
+    private static void assertRebalanceWithinBudget(long elapsedMs, String step) {
+        assertTrue(elapsedMs < REBALANCE_BUDGET_MS,
+                step + ": rebalance took " + elapsedMs + " ms — must finish under 3x session timeout ("
+                        + REBALANCE_BUDGET_MS + " ms)");
+    }
+
+    /** An official KafkaConsumer polled on a virtual thread; optionally commits each non-empty poll. */
     private static final class PollingConsumer {
 
         private final KafkaConsumer<String, String> consumer;
@@ -290,9 +467,16 @@ class TwoConsumerKillIT {
         private final String name;
         private final List<String> events = new java.util.concurrent.CopyOnWriteArrayList<>();
         private final Thread thread;
+        private final boolean commitOffsets;
+        private final Map<Integer, Set<Long>> received = new ConcurrentHashMap<>();
 
         PollingConsumer(String bootstrap, String group, String topic, String name) {
+            this(bootstrap, group, topic, name, false);
+        }
+
+        PollingConsumer(String bootstrap, String group, String topic, String name, boolean commitOffsets) {
             this.name = name;
+            this.commitOffsets = commitOffsets;
             Properties props = new Properties();
             props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap);
             props.put(ConsumerConfig.GROUP_ID_CONFIG, group);
@@ -301,7 +485,7 @@ class TwoConsumerKillIT {
             props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
             props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
             props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, "false");
-            props.put(ConsumerConfig.SESSION_TIMEOUT_MS_CONFIG, "6000");
+            props.put(ConsumerConfig.SESSION_TIMEOUT_MS_CONFIG, Integer.toString(SESSION_TIMEOUT_MS));
             props.put(ConsumerConfig.HEARTBEAT_INTERVAL_MS_CONFIG, "1000");
             props.put(ConsumerConfig.MAX_POLL_INTERVAL_MS_CONFIG, "300000");
             props.put(ConsumerConfig.REQUEST_TIMEOUT_MS_CONFIG, "5000");
@@ -337,9 +521,15 @@ class TwoConsumerKillIT {
         private void loop() {
             while (running.get()) {
                 try {
-                    consumer.poll(Duration.ofMillis(200));
-                } catch (RuntimeException ignored) {
-                    // OffsetFetch (key 9) is Week 6: the connection closes after SyncGroup.
+                    ConsumerRecords<String, String> records = consumer.poll(Duration.ofMillis(200));
+                    for (ConsumerRecord<String, String> record : records) {
+                        received.computeIfAbsent(record.partition(), partition ->
+                                ConcurrentHashMap.<Long>newKeySet()).add(record.offset());
+                    }
+                    if (commitOffsets && !records.isEmpty()) {
+                        consumer.commitSync();
+                    }
+                } catch (RuntimeException retriable) {
                     try {
                         Thread.sleep(50);
                     } catch (InterruptedException e) {
@@ -351,7 +541,7 @@ class TwoConsumerKillIT {
             try {
                 consumer.close(Duration.ofSeconds(3));
             } catch (RuntimeException ignored) {
-                // closing after disconnect churn may throw; the LeaveGroup already went out
+                // closing after a connection error may throw; the LeaveGroup has gone out when it can
             }
             events.add("closed");
         }
@@ -366,6 +556,26 @@ class TwoConsumerKillIT {
 
         String transcript() {
             return name + " events: " + events;
+        }
+
+        Set<Long> offsets(int partition) {
+            return received.getOrDefault(partition, Set.of());
+        }
+
+        boolean receivedOnAllPartitions(long fromOffset, long toOffset) {
+            for (int partition = 0; partition < PARTITIONS; partition++) {
+                Set<Long> got = offsets(partition);
+                for (long offset = fromOffset; offset < toOffset; offset++) {
+                    if (!got.contains(offset)) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        String offsetsSummary() {
+            return "received offsets per partition: " + received;
         }
 
         void stop() {

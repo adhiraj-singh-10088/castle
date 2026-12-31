@@ -42,6 +42,7 @@ This is a server, so the "user" is an operator or a client application.
 - Sparse offset index with binary-search lookup
 - Configurable fsync policy and segment rolling by size
 - Crash recovery that truncates a partial trailing batch
+- Topic metadata rebuilt from the `<topic>-<partition>` directory names at startup (highest partition index + 1)
 
 ### Coordination
 

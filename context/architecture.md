@@ -26,7 +26,7 @@
 
 - **Log segments (files on disk)**: `<log.dirs>/<topic>-<partition>/<baseOffset>.log`, containing raw record batches exactly as received. One directory per partition.
 - **Offset index (files on disk)**: `<baseOffset>.index`, 8-byte entries mapping offset to physical position, sparse (one entry per ~4 KB of log).
-- **In-memory metadata**: topic and partition definitions, leader and ISR assignment (from config), log start offset and log end offset per partition.
+- **In-memory metadata**: topic and partition definitions — rebuilt at startup from the `<topic>-<partition>/` directory names (`TopicCatalog.rebuild`: name + highest partition index + 1, internal `__` topics excluded) — plus leader and ISR assignment (from config), log start offset and log end offset per partition.
 - **In-memory group state**: members, generation, assignment blobs, heartbeats. Durable counterpart is the offsets log.
 - **Offsets log (files on disk)**: committed consumer offsets, appended as magic-2 records to a compacted `__consumer_offsets`-style log at `<log.dirs>/__consumer_offsets-0/00000000000000000000.log`; startup replays it and compacts to one record per key (temp segment + atomic rename).
 - **No database.** Nothing is stored outside the broker's log directories; state is rebuilt by replaying or scanning files on startup.

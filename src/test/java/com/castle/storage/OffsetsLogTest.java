@@ -125,6 +125,61 @@ class OffsetsLogTest {
     }
 
     @Test
+    @DisplayName("a failed compaction rename reopens the old log, removes the temp dir, and the failure surfaces")
+    void failedCompactionRenameCleansUpAndKeepsTheOldLog() throws IOException {
+        try (OffsetsLog log = OffsetsLog.open(tmp, (source, target) -> {
+            throw new IOException("simulated crash before the rename");
+        })) {
+            log.append(utf8("k1"), utf8("v1"));
+            log.append(utf8("k1"), utf8("v2"));
+            log.append(utf8("k2"), utf8("v3"));
+
+            IOException failure = assertThrows(IOException.class, log::compact);
+            assertEquals("simulated crash before the rename", failure.getMessage());
+            assertEquals(3, log.replay().size(), "the old log is intact — nothing was renamed over it");
+            assertEquals(3, log.recordCount(), "the instance reopened the old log and keeps working");
+            assertTrue(Files.notExists(log.dir().resolve("compaction")), "the temp dir is removed on failure");
+
+            log.append(utf8("k3"), utf8("v4"));
+            assertEquals(4, log.replay().size(), "appends continue on the reopened old log");
+        }
+        try (OffsetsLog reopened = OffsetsLog.open(tmp)) {
+            assertEquals(4, reopened.replay().size(), "a fresh open still sees the old log's four entries");
+            assertEquals(3, reopened.compact(), "a healthy compaction after the failed one succeeds");
+            assertEquals(3, reopened.replay().size());
+            assertTrue(Files.notExists(reopened.dir().resolve("compaction")));
+        }
+    }
+
+    @Test
+    @DisplayName("a leftover compaction dir from a crash before the rename is ignored on open and deleted by compact()")
+    void leftoverTempDirFromCrashBeforeRenameIsCleanedUp() throws IOException {
+        try (OffsetsLog log = OffsetsLog.open(tmp)) {
+            log.append(utf8("k1"), utf8("v1"));
+            log.append(utf8("k1"), utf8("v2"));
+        }
+        // The crash state: the compacted segment was half-built in the temp dir and the
+        // process died before the atomic rename. The live log was never replaced.
+        Path stale = tmp.resolve("__consumer_offsets-0").resolve("compaction");
+        Files.createDirectories(stale);
+        Files.writeString(stale.resolve("00000000000000000000.log"), "half-built compacted segment");
+        Files.writeString(stale.resolve("00000000000000000000.index"), "stale index");
+
+        try (OffsetsLog log = OffsetsLog.open(tmp)) {
+            assertEquals(2, log.replay().size(), "the live log is the truth; the temp dir is ignored");
+            assertEquals(1, log.compact());
+            assertEquals(1, log.replay().size());
+            assertEquals(1, log.batchCount());
+            assertTrue(Files.notExists(stale), "the leftover temp dir is deleted before rebuilding");
+        }
+        try (OffsetsLog reopened = OffsetsLog.open(tmp)) {
+            List<OffsetsLog.Entry> entries = reopened.replay();
+            assertEquals(1, entries.size());
+            assertArrayEquals(utf8("v2"), entries.get(0).value(), "the last value per key survived");
+        }
+    }
+
+    @Test
     @DisplayName("compact() leaves a log that already has one record per key untouched")
     void compactIsNoOpWhenUnique() throws IOException {
         try (OffsetsLog log = OffsetsLog.open(tmp)) {

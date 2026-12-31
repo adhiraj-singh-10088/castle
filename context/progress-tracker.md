@@ -4,21 +4,23 @@ Update this file after every meaningful implementation change.
 
 ## Current Phase
 
-- Phase 1 — **Week 5 Mon 11 Jan (`docs/05-rebalance.md`) and Week 6 Thu 14 Jan (OffsetCommit
-  v2–7 + OffsetFetch v1–5 + resume-after-restart) built in the 30 Dec 21:00 cron**: the
-  offsets log is live — commits persist to a real magic-2 record-batch log at
-  `<log.dirs>/__consumer_offsets-0/` (compacted at startup, `kafka-dump-log.sh` parses
-  it), `kafka-consumer-groups.sh --describe` shows CURRENT-OFFSET / LOG-END-OFFSET / LAG,
-  and `OffsetResumeIT` proves a consumer resumes at 25 after a broker restart instead of
-  replaying 0. Next: Thu 31 Dec night — W6 Fri 15 Jan (JUnit state-machine tests) + W6
-  Sat 16 Jan (harden) → **Checkpoint 6**.
+- **Week 6 closed — CHECKPOINT 6 GREEN (31 Dec 21:00 cron)**: `GroupStateMachineTest`
+  (7 tests covering the six group state transitions + session expiry), the W6 Sat 16 Jan
+  harden (topic catalog rebuilt from partition directories at startup; `OffsetsLog`
+  compaction cleanup + crash-before-rename test; `BrokerState` closes the partition logs
+  on an offsets-open failure), and the kill-test hardening with the Done-when measured
+  (kill → reassignment 6.8–6.9 s against the 3× session timeout 18 s budget) including a
+  **resume-from-committed-offsets kill test** — the full Checkpoint 6 claim: two official
+  consumers share partitions, survive one being killed, resume from committed offsets.
+  Next: Fri 1 Jan night — W6 Sun 17 Jan (README v1; the two-consumer demo video is
+  Adhiraj's) + W6 Mon 18 Jan (docs update; applications are Adhiraj's).
 
 ## Current Goal
 
-- Week 6 (Tue 12 – Mon 18 Jan): consumer groups II — committed offsets, resume across a
-  restart, state-machine tests, hardening — **Checkpoint 6** is the 31 Dec night's target:
-  "two official consumers share partitions, survive one being killed, resume from
-  committed offsets." Week 4's Checkpoint 4 was met on 27 Dec; Checkpoint 5 on 29 Dec.
+- Week 6 done (Checkpoint 6 green 31 Dec). Next: **README v1 (W6 Sun 17 Jan) + docs
+  update (W6 Mon 18 Jan)** on the Fri 1 Jan night, then Week 7 replication from Sat
+  2 Jan: multi-broker + Metadata, follower fetcher, ISR tracking, acks=all groundwork
+  → **Checkpoint 7**. Week 4's Checkpoint 4 was met on 27 Dec; Checkpoint 5 on 29 Dec.
 
 ## Completed
 
@@ -640,37 +642,105 @@ Update this file after every meaningful implementation change.
     `KafkaApis.scala` / `GroupMetadataManager.scala` read for validation order.
     Reference Kafka and castle were stopped afterwards (ports 9092/9093 closed).
 
+## Completed (Week 6 Fri 15 Jan + Sat 16 Jan built 31 Dec 21:00 cron) — CHECKPOINT 6 GREEN
+
+- **W6 Fri 15 Jan — group state-machine tests (`GroupStateMachineTest`, 7 tests)** —
+  each test drives one observable transition of `GroupCoordinator`'s state machine and
+  asserts `describe()`'s state before/after plus the transition's facts: EMPTY →
+  COMPLETING_REBALANCE on the first join (KIP-394 79 → join, generation 1, leader is
+  the joiner); COMPLETING_REBALANCE → STABLE on the leader's SyncGroup (opaque
+  assignment stored byte-for-byte, protocolData "range"); STABLE →
+  PREPARING_REBALANCE when a second member joins (its join is a pending `Delayed`;
+  non-stable members carry empty metadata/assignment); PREPARING_REBALANCE →
+  COMPLETING_REBALANCE when everyone rejoined (generation 2, old leader stays, leader
+  sees both members, the follower's pending join answers with an empty member list);
+  COMPLETING_REBALANCE → PREPARING_REBALANCE on a follower's SyncGroup timeout
+  (`PendingSync.timeoutResult()` → 27); STABLE → EMPTY when the last member leaves
+  (generation bumped, protocolType retained, old id/generation rejected); and STABLE
+  → PREPARING_REBALANCE on follower session expiry (fake clock). Six directed state
+  transitions + the expiry event; no main-code change needed. The row's "5
+  applications sent" is Adhiraj's own work and not in Dumbledore's queue.
+- **W6 Sat 16 Jan — harden the kill tests exposed** —
+  - **Topic metadata survives a restart** (resolves the 30 Dec Open Question):
+    `TopicCatalog.rebuild(logDir, defaultPartitions)` scans the
+    `<log.dirs>/<topic>-<partition>/` directory names on startup and restores each
+    topic's name and partition count (highest partition index + 1 — partitions 0 and 2
+    → 3); names that are not `<name>-<int>`, regular files and internal `__` topics
+    (`__consumer_offsets-0`) are skipped. Wired into `BrokerState.singleBroker`
+    (default 1) and `BrokerConfig.brokerState()` (`num.partitions`). `TopicCatalogTest`
+    4 (scan semantics + BrokerState reopen over the same dir). CLI proof: after
+    SIGTERM + restart on the same scratch log dir, `kafka-topics.sh --list` printed
+    `castle-restart-check` before any client metadata request and `kafka-get-offsets.sh`
+    printed `castle-restart-check:0:10`. Limit recorded: a topic created with N
+    partitions but written to fewer comes back with max-written-index + 1 (castle has
+    no metadata log); documented in `TopicCatalog`'s javadoc.
+  - **`OffsetsLog` compaction cleanup** (review MINOR): `rewrite` deletes a leftover
+    `compaction/` temp dir before rebuilding (the crash-before-rename state), removes
+    the temp dir in a `finally` on every outcome (the old code skipped the delete when
+    the atomic move threw), and surfaces the move failure with a suppressed reopen
+    failure. A package-private `OffsetsLog.Rename` seam lets the test make the move
+    fail. `OffsetsLogTest` 10 (+2): a failed rename reopens the old log (3 entries,
+    appends continue, temp dir gone, a later compact succeeds); a half-built temp dir
+    from a crash before the rename is ignored on open and deleted by the next compact.
+  - **`BrokerState` constructor closes `PartitionLogs` if `OffsetStore.open` throws**
+    (review MINOR): closes the logs (suppressing a close failure) before rethrowing.
+    `BrokerStateTest` 1: an unopenable offsets-log path (a directory where the `.log`
+    file belongs) makes the constructor throw and the already-open partition log's
+    channel is closed (append throws IOException).
+  - **Kill-test hardening + Checkpoint 6 proof** — `TwoConsumerKillIT` (3 tests, +1):
+    the kill-9 test now times kill → survivor assigned all four partitions and asserts
+    the row's Done-when, **under 3× session timeout (18,000 ms)**: measured
+    **5,880 / 6,832 ms** (targeted run) and **6,932 / 6,787 ms** (clean `mvn verify`).
+    The new third test proves the full Checkpoint 6 claim: two consumers split 2/2; A
+    alone reads 0–9 on every partition and commits 10; both consume and commit 10–19
+    (AdminClient `listConsumerGroupOffsets` sees 20 on all four); B is SIGKILLed; A
+    takes over B's two partitions at the committed offset 20 (rebalance 6,787 ms),
+    reads fresh 20–24 on every partition, **never replays 10–19** which the dead member
+    had committed (A's history for B's partitions is {0..9, 20..24} — 0..9 from before
+    the split), and commits 25. `KillableConsumer` now commits each non-empty poll
+    (manual commitSync), so the killed member's progress is durable; its stale
+    "OffsetFetch is Week 6" comments (also in `TwoConsumerKillIT`) are gone.
+- **Verification:** `mvn -B clean verify` → **BUILD SUCCESS, 230 unit + 19 IT green**
+  (53.5 s), `-Xlint:all -Werror` clean. `TwoConsumerKillIT` printed
+  `kill-to-reassignment: 6932 ms` and `(resume scenario): 6787 ms` against the 18000 ms
+  budget.
+- **Checkpoint 6 GREEN** — two official consumers share partitions, survive one being
+  killed, resume from committed offsets (unit + IT evidence and the CLI restart proof
+  above). Earliest resume-ready date was Checkpoint 4 (27 Dec).
+
 ## In Progress
 
-- Nothing in flight. Tonight's rows (docs/05-rebalance, OffsetCommit + OffsetFetch)
-  await Bellatrix's review and push (23:30 review).
+- Nothing in flight. Tonight's rows (W6 Fri 15 Jan state-machine tests + W6 Sat 16 Jan
+  harden) await Bellatrix's review and push (23:30 review).
 
 ## Next Up
 
-- **Thu 31 Dec — W6 Fri 15 Jan (JUnit state-machine tests for join/leave/expire/rebalance
-  — six transitions) + W6 Sat 16 Jan (harden what the kill tests exposed; "rebalance
-  completes in under 3× session timeout") → Checkpoint 6**: two official consumers share
-  partitions, survive one being killed, resume from committed offsets.
-- Then Fri 1 Jan — W6 Sun 17 Jan (README v1; the two-consumer demo video is Adhiraj's)
-  + W6 Mon 18 Jan (docs update + applications, Adhiraj's).
-- After that: Sat 2 Jan — W7 Thu 21 Jan (multi-broker + Metadata) + W7 Fri 22 Jan
-  (follower fetcher).
+- **Fri 1 Jan — W6 Sun 17 Jan (README v1) + W6 Mon 18 Jan (docs update)**: README —
+  what it is, how to run, what works, coverage matrix (the two-consumer demo video and
+  applications are Adhiraj's own).
+- Then Sat 2 Jan — W7 Thu 21 Jan (multi-broker process model + Metadata: 3 brokers,
+  own ports and log dirs, leader/replica lists) + W7 Fri 22 Jan (follower fetcher).
+- Then Sun 3 Jan — W7 Sat 23 Jan (ISR tracking) + W7 Sun 24 Jan (acks=all groundwork)
+  → Checkpoint 7.
 - Expand `docs/01-protocol-codec.md` and `docs/01-why-log-over-queue.md` into README
   prose (the numbering clash noted on 21 Dec suggests the design-chapter numbers may
   be renumbered before then).
 
 ## Open Questions
 
-- **Topic metadata does not survive a restart (observed 30 Dec).** `TopicCatalog` is
-  in-memory: after a broker restart, `kafka-consumer-groups.sh --describe` fails in
-  `getLogEndOffsets` with UnknownTopicOrPartition for a group whose committed offsets
-  are intact, until a client's Metadata request auto-creates the topic (default
-  `num.partitions` = 1 — a 4-partition topic would come back as 1). Consumer resume is
-  unaffected because the KafkaConsumer's own metadata request auto-creates. The
-  architecture says state is rebuilt by scanning files on startup — decide whether to
-  rebuild the topic catalog (name + max partition index) from the `<topic>-<partition>`
-  log dirs, ideally in the W6 Sat 16 Jan harden row or before README v1. Not built in
-  the 30 Dec offsets row.
+- ~~**Topic metadata did not survive a restart (observed 30 Dec)**~~ **Resolved 31 Dec**
+  (W6 Sat 16 Jan harden): `TopicCatalog.rebuild(logDir, defaultPartitions)` restores
+  each topic's name + partition count from the `<topic>-<partition>/` directory names
+  at startup (`BrokerState.singleBroker`, `BrokerConfig.brokerState()`).
+  `kafka-topics.sh --list` and `kafka-get-offsets.sh` work immediately after a restart
+  with no client Metadata auto-create. Remaining limits, recorded honestly: the
+  partition count is the highest partition index with a directory + 1 (castle has no
+  metadata log, so partitions a topic was created with but nobody wrote to are
+  invisible after a restart); and group membership is still in-memory — right after a
+  restart `kafka-consumer-groups.sh --describe` reports the group as not existing
+  (DescribeGroups Dead) until a consumer rejoins, although the committed offsets are
+  intact and OffsetFetch answers them (a fresh consumer resumes at the committed
+  offset). Internal `__` topics (`__consumer_offsets-0`) are excluded from the catalog.
 - ~~Exact fsync default~~ **Resolved 27 Dec**: per batch, documented under Architecture Decisions and docs/03-write-path.md.
 - **Observed 26 Dec (not tonight's row):** raw comparing castle's stored batch against reference Kafka 3.9, the batch header's `partitionLeaderEpoch` bytes differ — castle stores the producer's `-1` verbatim, Kafka 3.9's copy shows `0`. Castle never rewrites this field (it owns only baseOffset); check whether any tooling or later replication row needs the leader epoch stamped on append.
 
@@ -695,6 +765,38 @@ Update this file after every meaningful implementation change.
   log intact; stale index deleted and rebuilt). No background cleaner thread; the log is
   one record per key after a restart and grows until the next one. Trade-off accepted:
   intra-run the log grows per commit, not per key.
+
+- **Topic metadata is rebuilt from the partition-directory names at startup** (31 Dec,
+  harden). `TopicCatalog.rebuild(logDir, defaultPartitions)` scans
+  `<log.dirs>/<topic>-<partition>/` directories: the topic name is everything before the
+  last dash, the partition count is the highest partition index seen + 1. Kafka persists
+  topic metadata in its metadata log; castle's durable record of a topic is the partition
+  directories it already writes. Skipped: names whose suffix is not a non-negative
+  integer, regular files, and topics starting with `__` (the internal offsets log).
+  Trade-off: a partition index nobody wrote to leaves no directory, so a topic created
+  with N partitions comes back with max-written-index + 1 after a restart. Wired into
+  `BrokerState.singleBroker` and `BrokerConfig.brokerState()`. Group membership stays
+  in memory: right after a restart DescribeGroups reports the group Dead (the CLI says
+  it does not exist) until a consumer rejoins, while OffsetFetch already answers the
+  committed offsets.
+
+- **Compaction temp state is scratch in every outcome; startup owns its resources on
+  failure** (31 Dec, harden). `OffsetsLog.rewrite` deletes a leftover `compaction/`
+  directory before rebuilding and always removes it in a `finally` (the old code skipped
+  the delete when the atomic rename threw); a failed rename reopens the old log and
+  surfaces the failure, with any reopen failure suppressed. `BrokerState`'s constructor
+  closes the `PartitionLogs` if `OffsetStore.open` throws so a failed start leaks no
+  file channels. `OffsetsLog` carries a package-private `Rename` seam so a test can
+  make the move fail.
+
+- **A rebalance after a member is killed must finish in under 3× session timeout**
+  (31 Dec, W6 Sat 16 Jan Done-when). Measured from the kill to the survivor's
+  `onPartitionsAssigned` for all four partitions: 5.9–6.9 s against the 18 s budget for
+  session.timeout.ms=6000 / heartbeat 1000 (the survivor's next heartbeat sweeps the
+  expired member, then rejoin + sync take one round trip). Asserted in
+  `TwoConsumerKillIT` for both kill scenarios. The survivor resumes the dead member's
+  partitions from its committed offsets through OffsetFetch and never replays the
+  committed range (the new kill/resume test asserts offsets 10–19 are never seen again).
 
 - **OffsetCommit/OffsetFetch follow Kafka's validation and shapes, probed on 9093** (30
   Dec). `GroupCoordinator.validateOffsetCommit` mirrors Kafka's `validateOffsetCommit` +
@@ -1009,3 +1111,26 @@ Update this file after every meaningful implementation change.
   UnknownTopicOrPartition until a consumer's Metadata auto-creates the topic (recorded
   as an Open Question). `mvn -B clean verify`: 216 unit + 18 IT green, BUILD SUCCESS
   (~41 s).
+- **31 Dec 2026 21:00 cron — Week 6 Fri 15 Jan (JUnit state-machine tests) + Sat 16 Jan
+  (harden) built; Checkpoint 6 GREEN.** New: `GroupStateMachineTest` 7 (six group state
+  transitions + session expiry; delegated to Snape and verified), the harden fixes
+  (`TopicCatalog.rebuild` + wiring in `BrokerState.singleBroker` /
+  `BrokerConfig.brokerState`, `OffsetsLog.rewrite` cleanup + `Rename` seam,
+  `BrokerState` constructor closes `PartitionLogs` on an offsets-open failure) with
+  `TopicCatalogTest` 4, `BrokerStateTest` 1, `OffsetsLogTest` +2; `TwoConsumerKillIT`
+  +1 test (kill/resume from committed offsets) and the kill-to-reassignment timing
+  assertion (5,880 / 6,832 ms targeted run, 6,932 / 6,787 ms in clean verify, vs the
+  18,000 ms 3× session timeout budget); `KillableConsumer` now commits every non-empty
+  poll. Repo-state note: an uncommitted stray `l` line in
+  `src/main/java/com/castle/protocol/Header.java` (modified 18:32, would not compile)
+  was removed at session start — the file is back to HEAD. CLI proof with castle on
+  9092 and a scratch log dir (no repo `data/` write, topic `castle-restart-check`):
+  consumer group read msg-1..5, SIGTERM, restart → `kafka-topics.sh --list` printed
+  `castle-restart-check` and `kafka-get-offsets.sh` printed `castle-restart-check:0:10`
+  with no metadata auto-create; `kafka-consumer-groups.sh --describe` no longer errors
+  UnknownTopicOrPartition (the group describes Dead / "does not exist" until a consumer
+  rejoins — membership is in-memory); a fresh consumer resumed msg-6..msg-10.
+  `kafka-topics.sh --describe --topic` fails on unsupported DESCRIBE_CONFIGS (castle
+  never advertised it — unchanged, not this row). Reference Kafka on 9093 was not
+  started; ports 9092/9093 closed after. `mvn -B clean verify`: 230 unit + 19 IT green,
+  BUILD SUCCESS (53.5 s).

@@ -12,8 +12,10 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.stream.Stream;
 
 /**
  * The offsets log: castle's {@code __consumer_offsets}-style compacted log, where
@@ -56,12 +58,26 @@ public final class OffsetsLog implements Closeable {
     public record Entry(byte[] key, byte[] value) {
     }
 
+    /**
+     * The rename step of compaction. It is a seam so a test can make the move fail and
+     * exercise the cleanup path; production always uses one atomic rename.
+     */
+    @FunctionalInterface
+    interface Rename {
+        void move(Path source, Path target) throws IOException;
+    }
+
+    private static final Rename ATOMIC_MOVE = (source, target) ->
+            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+
     private final Path dir;
+    private final Rename rename;
     private LogSegment segment;
 
-    private OffsetsLog(Path dir, LogSegment segment) {
+    private OffsetsLog(Path dir, LogSegment segment, Rename rename) {
         this.dir = dir;
         this.segment = segment;
+        this.rename = rename;
     }
 
     /**
@@ -70,13 +86,18 @@ public final class OffsetsLog implements Closeable {
      * trailing batch truncated.
      */
     public static OffsetsLog open(Path logDir) throws IOException {
+        return open(logDir, ATOMIC_MOVE);
+    }
+
+    /** The test seam: the same open with the compaction rename replaced. */
+    static OffsetsLog open(Path logDir, Rename rename) throws IOException {
         Path dir = logDir.resolve(TOPIC + "-" + PARTITION);
         Files.createDirectories(dir);
         Path logFile = dir.resolve(LogSegment.fileName(0, ".log"));
         LogSegment segment = Files.exists(logFile)
                 ? LogSegment.open(dir, 0, true, LogSegment.FLUSH_EVERY_BATCH)
                 : LogSegment.create(dir, 0, LogSegment.FLUSH_EVERY_BATCH);
-        return new OffsetsLog(dir, segment);
+        return new OffsetsLog(dir, segment, rename);
     }
 
     /**
@@ -133,42 +154,81 @@ public final class OffsetsLog implements Closeable {
      * the compacted segment is built and fsynced in a temporary directory, then renamed
      * over the live log in one atomic move. Until that rename the old log is intact; a
      * crash right after it leaves only the compacted log.
+     *
+     * <p>The temp directory is scratch in every outcome and is always removed: renamed
+     * away on success, left whole when the move fails (the old log is then reopened and
+     * intact), half-built when the write throws. A crash — no finally block at all —
+     * leaves it behind; the next compaction deletes it before rebuilding.
      */
     private void rewrite(Collection<Entry> entries) throws IOException {
         Path tmpDir = dir.resolve("compaction");
+        deleteRecursively(tmpDir);
         Files.createDirectories(tmpDir);
         Path tmpLog = tmpDir.resolve(LogSegment.fileName(0, ".log"));
         Path liveLog = dir.resolve(LogSegment.fileName(0, ".log"));
-        LogSegment compacted = LogSegment.create(tmpDir, 0, LogSegment.FLUSH_EVERY_BATCH);
         try {
-            long timestamp = System.currentTimeMillis();
-            List<RecordBatchWriter.Record> chunk = new ArrayList<>();
-            for (Entry entry : entries) {
-                chunk.add(new RecordBatchWriter.Record(entry.key(), entry.value()));
-                if (chunk.size() == COMPACT_BATCH_RECORDS) {
+            LogSegment compacted = LogSegment.create(tmpDir, 0, LogSegment.FLUSH_EVERY_BATCH);
+            try {
+                long timestamp = System.currentTimeMillis();
+                List<RecordBatchWriter.Record> chunk = new ArrayList<>();
+                for (Entry entry : entries) {
+                    chunk.add(new RecordBatchWriter.Record(entry.key(), entry.value()));
+                    if (chunk.size() == COMPACT_BATCH_RECORDS) {
+                        compacted.append(RecordBatchWriter.batch(timestamp, chunk));
+                        chunk.clear();
+                    }
+                }
+                if (!chunk.isEmpty()) {
                     compacted.append(RecordBatchWriter.batch(timestamp, chunk));
-                    chunk.clear();
+                }
+                compacted.force();
+            } finally {
+                compacted.close();
+            }
+            segment.close();
+            IOException failure = null;
+            try {
+                rename.move(tmpLog, liveLog);
+            } catch (IOException moveFailure) {
+                failure = moveFailure;
+            }
+            try {
+                // Reopen whatever the directory now holds (the old log if the move failed,
+                // the compacted one if it succeeded). The index is derived state: delete
+                // the stale one so the open rebuilds it from the new bytes.
+                Files.deleteIfExists(dir.resolve(LogSegment.fileName(0, ".index")));
+                segment = LogSegment.open(dir, 0, true, LogSegment.FLUSH_EVERY_BATCH);
+            } catch (IOException reopenFailure) {
+                if (failure != null) {
+                    failure.addSuppressed(reopenFailure);
+                } else {
+                    failure = reopenFailure;
                 }
             }
-            if (!chunk.isEmpty()) {
-                compacted.append(RecordBatchWriter.batch(timestamp, chunk));
+            if (failure != null) {
+                throw failure;
             }
-            compacted.force();
         } finally {
-            compacted.close();
+            deleteRecursively(tmpDir);
         }
-        segment.close();
-        try {
-            Files.move(tmpLog, liveLog, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        } finally {
-            // Reopen whatever the directory now holds (old log if the move failed, the
-            // compacted one if it succeeded). The index is derived state: delete the
-            // stale one so the open rebuilds it from the new bytes.
-            Files.deleteIfExists(dir.resolve(LogSegment.fileName(0, ".index")));
-            segment = LogSegment.open(dir, 0, true, LogSegment.FLUSH_EVERY_BATCH);
+    }
+
+    /** Removes a directory tree, best effort — a leftover temp dir is deleted on the next compaction anyway. */
+    private static void deleteRecursively(Path root) {
+        if (!Files.exists(root)) {
+            return;
         }
-        Files.deleteIfExists(tmpDir.resolve(LogSegment.fileName(0, ".index")));
-        Files.deleteIfExists(tmpDir);
+        try (Stream<Path> paths = Files.walk(root)) {
+            paths.sorted(Comparator.reverseOrder()).forEach(path -> {
+                try {
+                    Files.deleteIfExists(path);
+                } catch (IOException ignored) {
+                    // Best effort cleanup; the live log is the source of truth.
+                }
+            });
+        } catch (IOException ignored) {
+            // Best effort cleanup; the live log is the source of truth.
+        }
     }
 
     /** Batches currently in the log — one per append until {@link #compact()} rewrites. */

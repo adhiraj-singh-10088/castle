@@ -2,6 +2,7 @@ package com.castle.harness;
 
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRebalanceListener;
+import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.serialization.StringDeserializer;
@@ -19,7 +20,8 @@ import java.util.stream.Collectors;
 /**
  * The victim of the two-consumer kill test: a separate JVM running the official
  * KafkaConsumer in the same group as the parent test's consumer, polling until it is
- * SIGKILLed. On every assignment it writes the sorted "topic:partition" set to
+ * SIGKILLed and committing each non-empty poll so its progress is durable before death.
+ * On every assignment it writes the sorted "topic:partition" set to
  * {@code assignmentFile} (atomically) — the parent reads the split from there. Test
  * scope only; it is the group-path equivalent of {@code storage.CrashWriter}.
  *
@@ -69,13 +71,18 @@ public final class KillableConsumer {
             }
         });
 
-        // Poll until SIGKILLed. The OffsetFetch request is Week 6, so the coordinator
-        // connection closes after SyncGroup; every poll may throw a retriable disconnect
-        // and the loop just retries (the heartbeat thread keeps membership alive).
+        // Poll until SIGKILLed. Each non-empty poll is committed synchronously, so the
+        // killed consumer's progress is durable in the offsets log and the surviving
+        // group member resumes from it (Checkpoint 6: survive a kill, resume committed).
+        // Retriable client errors (e.g. a rebalance race) are retried; the heartbeat
+        // thread keeps membership alive.
         while (true) {
             try {
-                consumer.poll(Duration.ofMillis(100));
-            } catch (RuntimeException disconnectedByOffsetFetch) {
+                ConsumerRecords<String, String> records = consumer.poll(Duration.ofMillis(100));
+                if (!records.isEmpty()) {
+                    consumer.commitSync();
+                }
+            } catch (RuntimeException retriable) {
                 try {
                     Thread.sleep(50);
                 } catch (InterruptedException e) {
