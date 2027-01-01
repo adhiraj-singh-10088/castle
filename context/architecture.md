@@ -20,7 +20,7 @@
 - `src/main/java/com/castle/broker/` — request handlers, topic and partition metadata, group coordinator, offset manager. Owns policy, delegates bytes to protocol and disk to storage.
 - `src/main/java/com/castle/replica/` — follower fetchers, ISR tracking, high watermark. Owns replication state; reads from storage and metadata.
 - `src/test/java/com/castle/` — golden-byte fixtures captured from the reference broker, plus integration tests driving the official client.
-- `docs/` — six design documents written as each subsystem is learned.
+- `docs/` — design chapters written as each subsystem is learned (`00`–`06`), plus `docs/dev-setup.md` and `docs/week1-review.md`; `README.md` is the product page.
 
 ## Storage Model
 

@@ -98,6 +98,8 @@ mvn -q compile
 java -cp target/classes com.castle.Broker          # listens on 9092
 ```
 
+The README ([Quick start](../README.md)) has the five-minute end-to-end demo with the Kafka CLI tools; pass a config file path as the argument to `com.castle.Broker` to run with a non-default `server.properties`.
+
 Send it a hand-built request frame:
 
 ```bash

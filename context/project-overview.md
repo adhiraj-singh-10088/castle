@@ -59,7 +59,7 @@ This is a server, so the "user" is an operator or a client application.
 
 ### Evidence
 
-- Six design documents in `docs/` produced as each subsystem is learned
+- Design documents in `docs/` (`00`–`06`) produced as each subsystem is learned, plus the README as the product page
 - Benchmark tables and a failure-retention latency curve
 - Docker Compose stack running three brokers
 

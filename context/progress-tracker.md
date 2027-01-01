@@ -4,23 +4,25 @@ Update this file after every meaningful implementation change.
 
 ## Current Phase
 
-- **Week 6 closed — CHECKPOINT 6 GREEN (31 Dec 21:00 cron)**: `GroupStateMachineTest`
-  (7 tests covering the six group state transitions + session expiry), the W6 Sat 16 Jan
-  harden (topic catalog rebuilt from partition directories at startup; `OffsetsLog`
-  compaction cleanup + crash-before-rename test; `BrokerState` closes the partition logs
-  on an offsets-open failure), and the kill-test hardening with the Done-when measured
-  (kill → reassignment 6.8–6.9 s against the 3× session timeout 18 s budget) including a
-  **resume-from-committed-offsets kill test** — the full Checkpoint 6 claim: two official
-  consumers share partitions, survive one being killed, resume from committed offsets.
-  Next: Fri 1 Jan night — W6 Sun 17 Jan (README v1; the two-consumer demo video is
-  Adhiraj's) + W6 Mon 18 Jan (docs update; applications are Adhiraj's).
+- **Week 6 closed — CHECKPOINT 6 GREEN; README v1 + docs update landed (1 Jan
+  21:00 cron, docs-only night)**: `README.md` rewritten as the product page and
+  verified runnable from its own commands in ~5 minutes (`mvn verify` → broker on
+  9092 → Kafka CLI create/produce/consume/group/describe/dump → SIGTERM + restart
+  → resume at message-6; the two-consumer demo video is Adhiraj's own); the docs
+  set brought up to date — new `docs/06-offsets.md` (the Week 6 offsets design),
+  `docs/00-mental-model.md` expanded with the log-not-queue notes and
+  `docs/01-why-log-over-queue.md` removed (two-`01-` numbering clash resolved),
+  pointers from `docs/05-rebalance.md` and `docs/dev-setup.md`. Next: Sat 2 Jan
+  night — W7 Thu 21 Jan (multi-broker process model + Metadata) + W7 Fri 22 Jan
+  (follower fetcher).
 
 ## Current Goal
 
-- Week 6 done (Checkpoint 6 green 31 Dec). Next: **README v1 (W6 Sun 17 Jan) + docs
-  update (W6 Mon 18 Jan)** on the Fri 1 Jan night, then Week 7 replication from Sat
-  2 Jan: multi-broker + Metadata, follower fetcher, ISR tracking, acks=all groundwork
-  → **Checkpoint 7**. Week 4's Checkpoint 4 was met on 27 Dec; Checkpoint 5 on 29 Dec.
+- Week 6 closed (Checkpoint 6 green 31 Dec); README v1 and the docs update landed
+  1 Jan. Next: **Week 7 replication from Sat 2 Jan** — multi-broker process model
+  + Metadata, follower fetcher, ISR tracking, acks=all groundwork → **Checkpoint 7**
+  (Sun 3 Jan night, rows Sat 23 Jan + Sun 24 Jan). Week 4's Checkpoint 4 was met on
+  27 Dec; Checkpoint 5 on 29 Dec; Checkpoint 6 on 31 Dec.
 
 ## Completed
 
@@ -708,23 +710,86 @@ Update this file after every meaningful implementation change.
   killed, resume from committed offsets (unit + IT evidence and the CLI restart proof
   above). Earliest resume-ready date was Checkpoint 4 (27 Dec).
 
+## Completed (Week 6 Sun 17 Jan README v1 + Mon 18 Jan docs update — built 1 Jan 21:00 cron, docs-only)
+
+- **W6 Sun 17 Jan — README v1** — `README.md` rewritten from the 9-line placeholder
+  into the product page for the Week-6 build:
+  - **What it is**: a Kafka-compatible broker written from the wire protocol up in
+    Java 21 whose only client is the official `kafka-clients` 3.9 (producer,
+    consumer, admin, CLI tools); the four-sentence design thesis (never parses a
+    record; never assigns partitions; replica = consumer with a broker id;
+    `acks=all` is about the high watermark and the ISR — the last two are W7–8);
+    status line (Weeks 1–6, Checkpoints 1–6, 230 unit + 19 IT green).
+  - **Quick start (5 minutes)**: prerequisites (JDK 21 + Maven; Kafka 3.9 CLI tools
+    for the client commands, install pointer to docs/dev-setup.md); `mvn verify`,
+    `mvn -q compile && java -cp target/classes com.castle.Broker`; official-CLI
+    demo — `kafka-topics.sh --create` → console producer (10 records) → console
+    consumer `--from-beginning --max-messages 10` → group consumer (`--group
+    quickstart-group --max-messages 5`) → `kafka-consumer-groups.sh --describe`
+    (CURRENT-OFFSET 5, LOG-END-OFFSET 10, LAG 5) → `kafka-dump-log.sh`
+    (`isvalid: true`, `magic: 2`, ten payloads); config section (`server.properties`
+    keys, config-file argument, `-Dcastle.*` overrides, 9092 castle / 9093 oracle).
+  - **What works**: the coverage matrix — 15-API table (key, versions, client path
+    and what is verified) and a broker-feature table (storage, crash recovery, read
+    path, metadata, consumer groups, committed offsets, kill/rebalance, lifecycle,
+    build) naming the test classes per row; the `mvn verify` summary and IT list;
+    **What is not built yet** (replication W7–8, benchmarks/packaging W9) and the
+    known single-broker limits; **Deliberate scope cuts**, each with what it would
+    take; repository layout; docs index (`00`–`06`, dev-setup, week1-review).
+  - **Verified live from the README's own commands** (castle on 9092 with a scratch
+    `server.properties`, no repo `data/` write): create → `Created topic quickstart.`;
+    10-record produce → consumer prints message-1..10 + `Processed a total of 10
+    messages`; group consumer 5 → describe 5/10/5; `kafka-dump-log.sh` →
+    `baseOffset: 0 lastOffset: 9 count: 10 … magic: 2 … isvalid: true`, payloads
+    message-1..10; SIGTERM → restart on the same dir → `kafka-topics.sh --list` →
+    `quickstart`; group consumer `--from-beginning --max-messages 5` →
+    **message-6..message-10** (resumed from committed offset 5). The row's
+    two-consumer demo video is Adhiraj's own.
+
+- **W6 Mon 18 Jan — docs update** — the docs set is current as of Week 6:
+  - **New `docs/06-offsets.md`** — the missing Week 6 design chapter in the 04/05
+    style: OffsetCommit v2–7 → validation order (KafkaApis → coordinator → store) →
+    `OffsetStore` → `__consumer_offsets-0` real magic-2 record-batch log (fsync
+    before ack, startup replay + compaction via temp segment + atomic rename) →
+    OffsetFetch v1–5; request/window table; error table 3/12/22/25/27/82; decisions
+    worth defending (real log not a private format; startup compaction not a cleaner
+    thread; castle's own key/value layout; only offsets durable, membership in
+    memory; OffsetCommit precedence and OffsetFetch shapes pinned on 9093);
+    Checkpoint 6 evidence (unit counts, `OffsetResumeIT`, `TwoConsumerKillIT` timing
+    and no-replay assertion, the CLI transcript, 286→143 byte compaction).
+  - **`docs/00-mental-model.md`** expanded from 5 rough lines to the 40-line intro
+    chapter — the four jobs; castle's single-broker scope today; "Why a log, not a
+    queue" (replayability, consumer-owned position, efficiency); where docs 01–06
+    write each subsystem down. Folds in the 2-line `docs/01-why-log-over-queue.md`
+    from 9 Dec, which is **deleted** — resolves the two-`01-` numbering clash
+    flagged 21 Dec.
+  - `docs/05-rebalance.md`: "Offsets stay a separate concern (Week 6)." now points
+    at `docs/06-offsets.md`. `docs/dev-setup.md`: "Hands-on with castle" points at
+    the README quick start and the config-file argument.
+  - Doc numbering: `06` is now the offsets chapter, so the W7 Mon 25 Jan row's
+    planned `docs/06-replication.md` becomes `docs/07-replication.md` when built.
+  - The 00/05/dev-setup edits were delegated to Snape and verified by reading the
+    diff; README and 06-offsets written directly.
+- **Verification:** `mvn -B clean verify` → **BUILD SUCCESS, 230 unit + 19 IT green**
+  (51.6 s baseline, 49.8 s after the doc edits), `-Xlint:all -Werror` clean
+  (docs-only change, no test count change).
+
 ## In Progress
 
-- Nothing in flight. Tonight's rows (W6 Fri 15 Jan state-machine tests + W6 Sat 16 Jan
-  harden) await Bellatrix's review and push (23:30 review).
+- Nothing in flight. Tonight's rows (README v1 + docs update) await Bellatrix's
+  review and push (23:30 review); docs-only change, no code or tests touched.
 
 ## Next Up
 
-- **Fri 1 Jan — W6 Sun 17 Jan (README v1) + W6 Mon 18 Jan (docs update)**: README —
-  what it is, how to run, what works, coverage matrix (the two-consumer demo video and
-  applications are Adhiraj's own).
-- Then Sat 2 Jan — W7 Thu 21 Jan (multi-broker process model + Metadata: 3 brokers,
-  own ports and log dirs, leader/replica lists) + W7 Fri 22 Jan (follower fetcher).
+- **Sat 2 Jan — W7 Thu 21 Jan (multi-broker process model + Metadata: 3 brokers,
+  own ports and log dirs, leader/replica lists) + W7 Fri 22 Jan (follower fetcher).**
 - Then Sun 3 Jan — W7 Sat 23 Jan (ISR tracking) + W7 Sun 24 Jan (acks=all groundwork)
   → Checkpoint 7.
-- Expand `docs/01-protocol-codec.md` and `docs/01-why-log-over-queue.md` into README
-  prose (the numbering clash noted on 21 Dec suggests the design-chapter numbers may
-  be renumbered before then).
+- W7 Mon 25 Jan's row names `docs/06-replication.md`; since `docs/06-offsets.md`
+  took number 06 on 1 Jan, build it as `docs/07-replication.md` (row content
+  unchanged).
+- README v1 is the living product page: replication sections join it in W8's rows,
+  benchmark tables and the failure graph in W9 (`README numbers`).
 
 ## Open Questions
 
@@ -745,6 +810,17 @@ Update this file after every meaningful implementation change.
 - **Observed 26 Dec (not tonight's row):** raw comparing castle's stored batch against reference Kafka 3.9, the batch header's `partitionLeaderEpoch` bytes differ — castle stores the producer's `-1` verbatim, Kafka 3.9's copy shows `0`. Castle never rewrites this field (it owns only baseOffset); check whether any tooling or later replication row needs the leader epoch stamped on append.
 
 ## Architecture Decisions
+
+- **Docs numbering is subsystem order; the README is the product page** (1 Jan, W6
+  docs update). `docs/` design chapters run `00` mental model, `01` protocol codec,
+  `02` record batch, `03` write path, `04` read path, `05` rebalance, `06` offsets —
+  `01-why-log-over-queue.md` was folded into `00-mental-model.md` and removed (the
+  numbering clash fixed). The W7 Mon 25 Jan row's planned `docs/06-replication.md`
+  therefore becomes `docs/07-replication.md`. README v1 covers what it is, how to
+  run (verified live), what works (coverage matrix + feature table), what is not
+  built yet and the deliberate scope cuts; benchmark tables and replication
+  sections join it in their scheduled rows. Tonight's change was docs-only: no
+  code, no test counts moved.
 
 - **The offsets log is a real compacted record-batch log, compacted at startup** (30 Dec;
   resolved the Week 5 open question against a private append-only file). `storage/OffsetsLog`
@@ -1134,3 +1210,18 @@ Update this file after every meaningful implementation change.
   never advertised it — unchanged, not this row). Reference Kafka on 9093 was not
   started; ports 9092/9093 closed after. `mvn -B clean verify`: 230 unit + 19 IT green,
   BUILD SUCCESS (53.5 s).
+- **1 Jan 2027 21:00 cron — Week 6 Sun 17 Jan (README v1) + Mon 18 Jan (docs update)
+  built (docs-only).** `README.md` rewritten as the product page; new
+  `docs/06-offsets.md`; `docs/00-mental-model.md` expanded folding
+  `docs/01-why-log-over-queue.md` (deleted; numbering clash resolved); pointers in
+  `docs/05-rebalance.md` and `docs/dev-setup.md`; context/tracker updated. No code
+  or tests changed. `mvn -B clean verify`: 230 unit + 19 IT green, BUILD SUCCESS
+  (51.6 s baseline, 49.8 s final). README quick start verified literally: castle on 9092 with a scratch
+  `server.properties` (no repo `data/` write) — `kafka-topics.sh --create` →
+  `Created topic quickstart.`, console producer 10 records, console consumer
+  message-1..10 + `Processed a total of 10 messages`, group consumer 5 +
+  `kafka-consumer-groups.sh --describe` 5/10/5, `kafka-dump-log.sh` count 10
+  `isvalid: true` `magic: 2`, SIGTERM + restart → `kafka-topics.sh --list` →
+  `quickstart`, group consumer resumed message-6..message-10. Reference Kafka on
+  9093 was not started; castle stopped with SIGTERM; ports 9092/9093 closed. Docs
+  edits to 00/05/dev-setup delegated to Snape and verified by diff.

@@ -15,7 +15,7 @@ generation on every completed rebalance. It keeps members (member id, nullable
 awaiting-join flag, stored assignment), KIP-394 pending member ids, and pending
 join/sync waiters. A waiter is not a thread: it is a `DelayedResponse` on the
 connection thread that sent the request, bounded by the group's rebalance timeout.
-Offsets stay a separate concern (Week 6).
+Offsets are a separate concern — see `docs/06-offsets.md`.
 
 ## The path, end to end
 
