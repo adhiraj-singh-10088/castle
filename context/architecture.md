@@ -18,7 +18,7 @@
 - `src/main/java/com/castle/network/` — socket server, connection lifecycle, framing, per-connection request ordering, dispatch. Knows about bytes, not about topics. Connections are `SocketChannel`s so `ResponseFrame` can write file parts with `FileChannel.transferTo` (zero-copy fetch).
 - `src/main/java/com/castle/storage/` — `LogSegment`, offset index, append, read, fsync, recovery. Owns the on-disk format; knows nothing about the network. `PartitionLog.readRange` returns complete batches as file slices (`LogRange`) for the fetch path.
 - `src/main/java/com/castle/broker/` — request handlers, topic and partition metadata, group coordinator, offset manager. Owns policy, delegates bytes to protocol and disk to storage.
-- `src/main/java/com/castle/replica/` — follower fetchers, ISR tracking, high watermark. Owns replication state; reads from storage and metadata.
+- `src/main/java/com/castle/replica/` — follower fetchers (one thread per follower broker: the Fetch API with `replica_id` set, `ReplicaFetcher` + `FollowerConnection`), ISR tracking, high watermark. Owns replication state; reads from storage and metadata.
 - `src/test/java/com/castle/` — golden-byte fixtures captured from the reference broker, plus integration tests driving the official client.
 - `docs/` — design chapters written as each subsystem is learned (`00`–`06`), plus `docs/dev-setup.md` and `docs/week1-review.md`; `README.md` is the product page.
 
@@ -27,6 +27,7 @@
 - **Log segments (files on disk)**: `<log.dirs>/<topic>-<partition>/<baseOffset>.log`, containing raw record batches exactly as received. One directory per partition.
 - **Offset index (files on disk)**: `<baseOffset>.index`, 8-byte entries mapping offset to physical position, sparse (one entry per ~4 KB of log).
 - **In-memory metadata**: topic and partition definitions — rebuilt at startup from the `<topic>-<partition>/` directory names (`TopicCatalog.rebuild`: name + highest partition index + 1, internal `__` topics excluded) — plus leader and ISR assignment (from config), log start offset and log end offset per partition.
+- **Cluster topology (static)**: `cluster.properties` — brokers (`broker.<id>=host:port`), `controller`, and per-partition replica lists (`topic.<name>.partitions`, `topic.<name>.replicas.<p>=leader,replica,...`). Every broker reads the same file into a `ClusterTopology`: no controller, no metadata log. A multi-broker cluster runs from one command (`com.castle.Cluster`) and gives each broker its own log directory, `<log.dirs>/broker-<id>/`.
 - **In-memory group state**: members, generation, assignment blobs, heartbeats. Durable counterpart is the offsets log.
 - **Offsets log (files on disk)**: committed consumer offsets, appended as magic-2 records to a compacted `__consumer_offsets`-style log at `<log.dirs>/__consumer_offsets-0/00000000000000000000.log`; startup replays it and compacts to one record per key (temp segment + atomic rename).
 - **No database.** Nothing is stored outside the broker's log directories; state is rebuilt by replaying or scanning files on startup.

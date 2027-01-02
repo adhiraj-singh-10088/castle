@@ -4,25 +4,26 @@ Update this file after every meaningful implementation change.
 
 ## Current Phase
 
-- **Week 6 closed — CHECKPOINT 6 GREEN; README v1 + docs update landed (1 Jan
-  21:00 cron, docs-only night)**: `README.md` rewritten as the product page and
-  verified runnable from its own commands in ~5 minutes (`mvn verify` → broker on
-  9092 → Kafka CLI create/produce/consume/group/describe/dump → SIGTERM + restart
-  → resume at message-6; the two-consumer demo video is Adhiraj's own); the docs
-  set brought up to date — new `docs/06-offsets.md` (the Week 6 offsets design),
-  `docs/00-mental-model.md` expanded with the log-not-queue notes and
-  `docs/01-why-log-over-queue.md` removed (two-`01-` numbering clash resolved),
-  pointers from `docs/05-rebalance.md` and `docs/dev-setup.md`. Next: Sat 2 Jan
-  night — W7 Thu 21 Jan (multi-broker process model + Metadata) + W7 Fri 22 Jan
-  (follower fetcher).
+- **Week 7 replication I started — W7 Thu 21 Jan (multi-broker process model +
+  Metadata) and W7 Fri 22 Jan (follower fetcher) landed (2 Jan 21:00 cron)**:
+  three brokers start from one command (`java -cp target/classes com.castle.Cluster`
+  reads the new `cluster.properties`); every broker builds the same static
+  `ClusterTopology` (nodes, controller, per-partition leader + replica list) and
+  Metadata reports all brokers, the leader and the replica/ISR lists; the official
+  client bootstrapped only to a follower finds the leader and produces. Each follower
+  broker runs a `ReplicaFetcher` thread: Fetch v11 with `replica_id` set, long-polling
+  the leader, appending the returned batches verbatim — follower logs are byte-for-byte
+  the leader's (cmp + `kafka-dump-log.sh` `isvalid: true`). Non-leaders answer
+  NOT_LEADER_OR_FOLLOWER (6) for produce/fetch. ISR is still the replica list and
+  HW = LEO — the Sun 3 Jan rows (ISR tracking, acks=all groundwork) close Checkpoint 7.
 
 ## Current Goal
 
-- Week 6 closed (Checkpoint 6 green 31 Dec); README v1 and the docs update landed
-  1 Jan. Next: **Week 7 replication from Sat 2 Jan** — multi-broker process model
-  + Metadata, follower fetcher, ISR tracking, acks=all groundwork → **Checkpoint 7**
-  (Sun 3 Jan night, rows Sat 23 Jan + Sun 24 Jan). Week 4's Checkpoint 4 was met on
-  27 Dec; Checkpoint 5 on 29 Dec; Checkpoint 6 on 31 Dec.
+- **Week 7 — next: Sun 3 Jan night — W7 Sat 23 Jan (ISR tracking by recency,
+  `replica.lag.time.max.ms` equivalent) + W7 Sun 24 Jan (acks=all groundwork: hold
+  the response until HW passes the record) → Checkpoint 7**. Then Mon 4 Jan:
+  W7 Mon 25 Jan (`docs/07-replication.md`) + W8 Thu 28 Jan (truncate-to-HW + min ISR).
+  Checkpoints 1–6 are green (4 → 27 Dec, 5 → 29 Dec, 6 → 31 Dec); 7 is due 3 Jan.
 
 ## Completed
 
@@ -774,25 +775,141 @@ Update this file after every meaningful implementation change.
   (51.6 s baseline, 49.8 s after the doc edits), `-Xlint:all -Werror` clean
   (docs-only change, no test count change).
 
+## Completed (Week 7 — rows Thu 21 Jan + Fri 22 Jan built 2 Jan 21:00 cron)
+
+- **W7 Thu 21 Jan — multi-broker process model + Metadata returns all brokers, leader and replica list** —
+  - **Static cluster config: `cluster.properties`** (repo root, gitignored runtime logs
+    in `cluster-data/`): `cluster.id`, `log.dirs` (root; broker N's logs are
+    `<log.dirs>/broker-N`), `num.partitions`, `controller`, `broker.<id>=host:port`, and
+    `topic.<name>.partitions` + `topic.<name>.replicas.<p>=leader,replica,...` (leader
+    first; a declared partition with no replicas line, or a topic not declared at all,
+    defaults to a single replica on the controller). PLAN's Week 7 scope decision — no
+    controller, no leader election; the file IS the assignment. Shipped file: 3 brokers
+    9092/9094/9095, `castle-repl-demo` 2 partitions, replicas.0=[1,2],
+    replicas.1=[1,2,3].
+  - `config/ClusterConfig` (parse + validation: broker ids/ports, controller must be a
+    broker, replica ids exist / no duplicates / partition in range, replicas require a
+    partitions line, malformed `broker.`/`topic.` keys rejected, unknown top-level keys
+    reported+ignored) → `topology()` (one `ClusterTopology` for every broker) and
+    `brokerState(id)` (per-broker identity, log dir, static topics seeded into the
+    catalog, shared topology). `ClusterConfigTest` 9.
+  - `broker/ClusterTopology`: nodes sorted by id, controller, `assignment(topic, p)`
+    (explicit or the controller-only default), `leads(brokerId, topic, p)`,
+    `followedBy(brokerId)` (explicit assignments where the broker is a non-leader
+    replica); `Assignment.isr()` = the replica list until W7 Sat 23 Jan. `ClusterTopologyTest` 3.
+  - `BrokerState` gained `topology()` (7-arg constructor; the old 6-arg constructor
+    delegates to `ClusterTopology.single(nodeId, host, port)`, so every single-broker
+    test and `BrokerConfig.brokerState()` is byte-for-byte unchanged).
+  - `MetadataHandler` answers from the topology: brokers array = every node (id, host,
+    port, rack null), controller = `topology().controllerId()`, per partition leader /
+    replicas (leader first) / isr, offline_replicas []. Single-broker output identical
+    to before. `MetadataHandlerTest` +1 (multi-broker: 3 brokers, controller 1,
+    partition 0 leader 1 replicas [1,2], partition 1 leader 2 replicas [2,3], answered
+    by follower broker 2).
+  - **Leadership**: `ProduceHandler` and `FetchHandler` answer
+    **NOT_LEADER_OR_FOLLOWER (6, retriable — flag pinned via kafka-clients)** for a
+    partition this broker does not lead, before record validation / log access — a
+    non-leader never opens or creates the partition log (asserted). Error shape
+    (baseOffset -1 / logStart -1 / HW/LSO/log-start -1, aborted -1) noted as not
+    9093-probed: a single reference broker cannot be a non-leader. `ErrorCode` + 6,
+    `ErrorCodeTest` updated. `ProduceHandlerTest` +1, `FetchHandlerTest` +2 (replica
+    fetch served; non-leader consumer + replica fetch → 6).
+  - **One command, three brokers: `com.castle.Cluster`** — `java -cp target/classes
+    com.castle.Cluster [cluster.properties]` starts every broker in the file in one
+    JVM: each its own `BrokerState`, `Server` on its own port, accept-loop thread, and
+    `ReplicaFetcher` (started after every port is bound); idempotent graceful shutdown
+    (fetchers → servers → logs) on Ctrl-C/SIGTERM. Accessors `bootstrap()`,
+    `state(id)`, `port(id)` for tests. `Broker.main` now also starts/stops a
+    `ReplicaFetcher` (a no-op with no followed partitions).
+  - `CreateTopicsHandler` rf message reworded (replica assignment is static; rf must
+    be 1) — code unchanged, `CreateTopicsHandlerTest` green.
+- **W7 Fri 22 Jan — follower fetcher thread per replica (`replica_id` set)** —
+  - `replica/FollowerConnection` — the broker as a Fetch client: builds the Fetch v11
+    request body in schema order (`replica_id` = follower node id, max_wait_ms,
+    min_bytes 1, max_bytes, isolation 0, session 0/0, topics/partitions with
+    partition_index, current_leader_epoch -1, fetch_offset, log_start_offset -1,
+    partition_max_bytes; forgotten [] and rack_id ""), frames it with
+    `RequestFrame.encode(Header, body)` (new: `Header.writeTo(ByteWriter)` + frame
+    encoder — the mirror of `Header.parse`/`RequestFrame.read`, `RequestFrameTest` +1),
+    checks the correlation echo, parses the v11 response (throttle, error, session,
+    partitions: index, error, HW, LSO, log_start, aborted_transactions entries skipped,
+    preferred_read_replica, records length + bytes; asserts no unread bytes left).
+    `FollowerConnectionTest` 3 (scripted leader socket for the request shape; response
+    parse incl. aborted entries and null records; malformed responses rejected).
+  - `replica/ReplicaFetcher` — **one thread per follower broker** (`replica-fetcher-<id>`,
+    platform daemon; starts only when `topology.followedBy(nodeId)` is non-empty — a
+    single broker starts none): all followed partitions grouped by leader, one Fetch
+    per leader from each partition's local log end offset, long-polling (`max_wait_ms`
+    500 — the leader's delayed fetch wakes the follower on append instead of a sleep);
+    returned records are split into batches by `batchLength` (`RecordBatch.parse`) and
+    appended verbatim to the local `PartitionLog` (baseOffset assigned = leader's while
+    in sync; CRC excludes baseOffset so it still verifies). A partition error throws
+    from the round → the run loop logs the failure once, closes connections, retries
+    after 200 ms (no spin; truncation handling is W8's row). `ReplicaFetcherTest` 2
+    (batch splitting; full round against an in-process leader — byte-identical logs).
+  - Leader side: `FetchHandler` parses and carries `replica_id`; a replica fetch is
+    the consumer request with that one field changed (HW = LEO still, so the caps
+    coincide until W7 Sun 24 Jan).
+  - **`ReplicationIT` (failsafe, 1 test)** — the row's done-when through the official
+    clients: three brokers from one config (repl-it-0 [1,2], repl-it-1 [1,2,3], broker
+    1 leading both); AdminClient describeTopics via a follower-only bootstrap → leader
+    + replica/ISR lists; official producer bootstrapped to follower broker 2 sends
+    100 records per partition (acks=all); followers catch up to offset 100 and their
+    `.log` files are byte-identical to the leader's (`assertArrayEquals`); official
+    consumer reads all 200 back.
+- **Verification:** `mvn -B clean verify` → **BUILD SUCCESS, 252 unit + 20 IT green**
+  (43.1 s), `-Xlint:all -Werror` clean. CLI proof (scratch cluster config, ports
+  9092/9094/9095, scratch log dir — no repo `cluster-data/` write):
+  `java -cp target/classes com.castle.Cluster <cfg>` → 3 ports bound, banners
+  `broker 2 follower fetcher: castle-repl-demo-0 <- broker 1, castle-repl-demo-1 <- broker 1`
+  and `broker 3 follower fetcher: castle-repl-demo-1 <- broker 1`;
+  `kafka-topics.sh --bootstrap-server 127.0.0.1:9094 --list` → `castle-repl-demo`
+  (`--describe` still fails on unsupported DESCRIBE_CONFIGS — unchanged since 31 Dec);
+  console producer bootstrapped to follower 9094 wrote 100 + 100 + 60 keyed records →
+  `kafka-get-offsets.sh` from 9094: `0:232`, `1:28`; broker-1/broker-2 p0 logs
+  `cmp`-identical (3583 B) and broker-1/2/3 p1 logs identical (607 B);
+  `kafka-dump-log.sh --print-data-log` on follower logs → `isvalid: true`, magic 2,
+  baseOffsets 0/100/200 (p0) and 0 (p1); console consumer from 9094 printed
+  msg-1..msg-5 (p0) and keyed-2..keyed-4 (p1); cluster log shows `castle-follower-2`
+  / `castle-follower-3` Fetch v11 wakes with data (respBytes 1509/1617/727/817,
+  durMs 268/22/139/0; 685 durMs 449) and 500 ms empty polls otherwise. SIGTERM →
+  ports closed. Reference Kafka 9093 was not needed and not started.
+- **Checkpoint 7 not yet claimed** — due Sun 3 Jan (W7 Sat 23 Jan ISR tracking + W7 Sun
+  24 Jan acks=all groundwork).
+
 ## In Progress
 
-- Nothing in flight. Tonight's rows (README v1 + docs update) await Bellatrix's
-  review and push (23:30 review); docs-only change, no code or tests touched.
+- Nothing in flight. Tonight's rows (W7 Thu 21 Jan + Fri 22 Jan) await Bellatrix's
+  review and push (22:00 review).
 
 ## Next Up
 
-- **Sat 2 Jan — W7 Thu 21 Jan (multi-broker process model + Metadata: 3 brokers,
-  own ports and log dirs, leader/replica lists) + W7 Fri 22 Jan (follower fetcher).**
-- Then Sun 3 Jan — W7 Sat 23 Jan (ISR tracking) + W7 Sun 24 Jan (acks=all groundwork)
-  → Checkpoint 7.
-- W7 Mon 25 Jan's row names `docs/06-replication.md`; since `docs/06-offsets.md`
-  took number 06 on 1 Jan, build it as `docs/07-replication.md` (row content
-  unchanged).
+- **Sun 3 Jan — W7 Sat 23 Jan (ISR tracking by recency, `replica.lag.time.max.ms`
+  equivalent) + W7 Sun 24 Jan (acks=all groundwork: hold the response until HW passes
+  the record) → Checkpoint 7.**
+- Then Mon 4 Jan — W7 Mon 25 Jan (`docs/07-replication.md` — row names
+  `docs/06-replication.md`; 06 is offsets since 1 Jan) + W8 Thu 28 Jan (truncate-to-HW
+  on follower rejoin + min ISR enforcement).
+- Known seams the next rows pick up: `ClusterTopology.Assignment.isr()` returns the
+  replica list (no recency tracking yet); `FetchHandler` serves the follower to LEO
+  and the consumer to LEO (HW = LEO); `ReplicaFetcher` throws on OFFSET_OUT_OF_RANGE
+  and retries (truncation on rejoin is W8 Thu 28 Jan); `ProduceHandler` acks=all still
+  waits on the leader's `durableOffset`, not the HW.
 - README v1 is the living product page: replication sections join it in W8's rows,
   benchmark tables and the failure graph in W9 (`README numbers`).
 
 ## Open Questions
 
+- **Observed 2 Jan (cluster mode — static assignment limits, by design):** a topic
+  created via CreateTopics or Metadata auto-create exists only in the catalog of the
+  broker that received the request — with no controller there is no metadata
+  propagation. Replicated topics are declared in `cluster.properties` (seeded into
+  every broker's catalog at startup); a topic not in the file defaults to a single
+  replica on the controller. Also unchanged: `kafka-topics.sh --describe` fails on
+  unsupported DESCRIBE_CONFIGS (castle does not advertise it — the PLAN version-cap
+  table has no DescribeConfigs), so the leader/replica list is proven through
+  AdminClient describeTopics (`ReplicationIT`) and the log/offset tools rather than
+  `--describe`.
 - ~~**Topic metadata did not survive a restart (observed 30 Dec)**~~ **Resolved 31 Dec**
   (W6 Sat 16 Jan harden): `TopicCatalog.rebuild(logDir, defaultPartitions)` restores
   each topic's name + partition count from the `<topic>-<partition>/` directory names
@@ -810,6 +927,44 @@ Update this file after every meaningful implementation change.
 - **Observed 26 Dec (not tonight's row):** raw comparing castle's stored batch against reference Kafka 3.9, the batch header's `partitionLeaderEpoch` bytes differ — castle stores the producer's `-1` verbatim, Kafka 3.9's copy shows `0`. Castle never rewrites this field (it owns only baseOffset); check whether any tooling or later replication row needs the leader epoch stamped on append.
 
 ## Architecture Decisions
+
+- **The static cluster config is the assignment authority; one JVM runs the whole
+  cluster from one command** (2 Jan, W7 Thu 21 Jan). `cluster.properties` declares
+  brokers (`broker.<id>=host:port`), `controller` (default: lowest broker id), and each
+  declared topic's `partitions` + per-partition `replicas.<p>=leader,replica,...`
+  (first id is the leader; missing → single replica on the controller, same default
+  for undeclared topics). PLAN's Week 7 scope decision is no controller and no leader
+  election; every broker reads the same file into a `ClusterTopology`, so all of them
+  answer Metadata identically (all nodes, controller, leader, replica list, ISR =
+  replica list until W7 Sat 23 Jan) with no metadata log. `com.castle.Cluster` starts
+  every broker in the file in one JVM — each its own `BrokerState`, port, log dir
+  `<log.dirs>/broker-<id>`, accept loop and fetcher thread — and the brokers share
+  nothing but the config; clients reach them over real TCP. Single-broker state keeps
+  the old constructor by delegating to `ClusterTopology.single(...)`, so its Metadata
+  bytes are unchanged. Leadership is enforced at the handlers: a broker that does not
+  lead a partition answers NOT_LEADER_OR_FOLLOWER (6, retriable) for produce and fetch
+  without touching the log — the official client refreshes Metadata and retries at the
+  leader. Trade-off accepted: CreateTopics / auto-create only touch the broker that
+  received the request (no controller to propagate metadata); replicated topics are
+  declared in the config file.
+
+- **A follower is a consumer with a broker id: one `ReplicaFetcher` thread per follower
+  broker** (2 Jan, W7 Fri 22 Jan). Each follower broker runs a `replica-fetcher-<id>`
+  thread (none when `topology.followedBy(nodeId)` is empty, i.e. every single-broker
+  config). One thread asks all followed partitions from their leader(s) in a single
+  Fetch v11 request per leader with `replica_id` = the follower's node id and
+  `fetch_offset` = its local log end offset; `max_wait_ms` 500 makes the leader's
+  delayed fetch wake the follower on append (min_bytes 1), so tracking is event-driven
+  without a sleep. Returned batches are appended verbatim after splitting by
+  `batchLength` (the local `PartitionLog` assigns baseOffset = leader's while in sync;
+  the CRC excludes baseOffset so it still verifies) — follower log files are
+  byte-identical to the leader's. The request side reuses the protocol package:
+  `Header.writeTo(ByteWriter)` and `RequestFrame.encode(Header, body)` mirror the
+  server's parse/read; `FollowerConnection` parses the v11 response and rejects
+  truncated or trailing-byte bodies. A partition error fails the round: log once,
+  close, retry after 200 ms (OFFSET_OUT_OF_RANGE truncation is W8 Thu 28 Jan).
+  `FetchHandler` parses and carries `replica_id`; while HW = LEO the follower and
+  consumer caps coincide, and W7 Sun 24 Jan splits them.
 
 - **Docs numbering is subsystem order; the README is the product page** (1 Jan, W6
   docs update). `docs/` design chapters run `00` mental model, `01` protocol codec,
@@ -1225,3 +1380,24 @@ Update this file after every meaningful implementation change.
   `quickstart`, group consumer resumed message-6..message-10. Reference Kafka on
   9093 was not started; castle stopped with SIGTERM; ports 9092/9093 closed. Docs
   edits to 00/05/dev-setup delegated to Snape and verified by diff.
+- **2 Jan 2027 21:00 cron — Week 7 Thu 21 Jan (multi-broker process model + Metadata)
+  + Fri 22 Jan (follower fetcher) built.** New: `cluster.properties` (3 brokers
+  9092/9094/9095, `castle-repl-demo` 2 partitions [1,2] and [1,2,3]); `ClusterConfig`,
+  `ClusterTopology`, `com.castle.Cluster` (one command, one JVM, per-broker state /
+  port / log dir / fetcher thread), `replica/ReplicaFetcher` + `replica/FollowerConnection`
+  (Fetch v11 with `replica_id` set, long-poll 500 ms), `RequestFrame.encode` +
+  `Header.writeTo`; `BrokerState.topology()`, Metadata from the topology,
+  NOT_LEADER_OR_FOLLOWER (6) in Produce/Fetch, `CreateTopics` rf message reworded.
+  Tests: `ClusterConfigTest` 9, `ClusterTopologyTest` 3, `FollowerConnectionTest` 3,
+  `ReplicaFetcherTest` 2, `ReplicationIT` 1; MetadataHandlerTest +1, FetchHandlerTest +2,
+  ProduceHandlerTest +1, RequestFrameTest +1; ErrorCodeTest updated. CLI proof with the
+  cluster on 9092/9094/9095 and a scratch log dir (no repo `cluster-data/` write):
+  one command bound all three ports + follower banners; `kafka-topics.sh --list` from
+  follower 9094 → `castle-repl-demo`; console producer bootstrapped to 9094 produced
+  100 + 100 + 60 keyed records (get-offsets 0:232, 1:28); leader and follower `.log` files
+  `cmp`-identical; `kafka-dump-log.sh` on follower logs `isvalid: true`; console
+  consumer from 9094 printed msg-1..5 / keyed-2..4; cluster log shows
+  `castle-follower-2`/`-3` Fetch v11 with data wakes (durMs ≤ 449, respBytes up to
+  1617) and 500 ms empty polls. SIGTERM → ports closed. Reference Kafka 9093 was not
+  started (no new probe needed). Checkpoint 7 not claimed (due Sun 3 Jan).
+  `mvn -B clean verify`: 252 unit + 20 IT green, BUILD SUCCESS (43.1 s).

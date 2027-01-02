@@ -3,6 +3,7 @@ package com.castle;
 import com.castle.broker.BrokerState;
 import com.castle.config.BrokerConfig;
 import com.castle.network.Server;
+import com.castle.replica.ReplicaFetcher;
 import com.castle.storage.LogSegment;
 import com.castle.storage.PartitionLog;
 
@@ -38,11 +39,13 @@ public final class Broker {
 
         BrokerState state = config.brokerState();
         Server server = new Server(state);
+        ReplicaFetcher fetcher = new ReplicaFetcher(state);   // no-op unless this broker follows partitions
         // SIGTERM / Ctrl-C path: the JVM runs shutdown hooks on SIGINT and SIGTERM, so the
-        // hook is where the graceful shutdown starts — stop accepting, drain in-flight
-        // requests (bounded by Server.DRAIN_TIMEOUT_MS), close the partition logs, then
-        // let the JVM exit.
+        // hook is where the graceful shutdown starts — stop the fetcher, stop accepting,
+        // drain in-flight requests (bounded by Server.DRAIN_TIMEOUT_MS), close the
+        // partition logs, then let the JVM exit.
         Runtime.getRuntime().addShutdownHook(Thread.ofVirtual().unstarted(() -> {
+            fetcher.close();
             try {
                 server.close();
                 state.close();
@@ -50,6 +53,7 @@ public final class Broker {
                 System.out.println("shutdown: " + e.getMessage());
             }
         }));
+        fetcher.start();
         server.run();
     }
 

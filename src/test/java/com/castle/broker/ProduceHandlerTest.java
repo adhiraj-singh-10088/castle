@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -507,5 +508,34 @@ class ProduceHandlerTest {
         assertEquals(1, answer.topics().get(0).partitions().size());
         assertEquals(ErrorCode.CORRUPT_MESSAGE.code(), answer.topics().get(0).partitions().get(0).error());
         assertEquals(0, state.logs().getOrCreate("demo", 0).nextOffset());
+    }
+
+    @Test
+    @DisplayName("a produce for a partition this broker does not lead is NOT_LEADER_OR_FOLLOWER (6) — never appended locally")
+    void produceToNonLeaderIsError6() throws Exception {
+        ClusterTopology topology = new ClusterTopology(
+                List.of(new ClusterTopology.Node(1, "127.0.0.1", 9092),
+                        new ClusterTopology.Node(2, "127.0.0.1", 9094)),
+                1,
+                Map.of(new ClusterTopology.TopicPartition("repl", 0),
+                        new ClusterTopology.Assignment(1, List.of(1, 2))),
+                1);
+        try (BrokerState follower = new BrokerState(2, "127.0.0.1", 9094, "castle-cluster",
+                new TopicCatalog(1), new PartitionLogs(tmp.resolve("node-2")), topology)) {
+            follower.topics().create("repl", 1);
+
+            ProduceAnswer answer = decode((short) 8, body(ProduceHandler.handle((short) 8,
+                    produceRequest(null, 1, 3000,
+                            new TopicData("repl",
+                                    List.of(new PartitionData(0, TestBatches.batch(0, 1000L, "a"))))),
+                    follower)));
+            PartitionAnswer part = answer.topics().get(0).partitions().get(0);
+            assertEquals(ErrorCode.NOT_LEADER_OR_FOLLOWER.code(), part.error());
+            assertEquals(-1L, part.baseOffset());
+            assertEquals(-1L, part.logStartOffset());
+            assertNull(part.errorMessage());
+            assertFalse(Files.exists(tmp.resolve("node-2").resolve("repl-0")),
+                    "a non-leader never opens or creates the partition log");
+        }
     }
 }

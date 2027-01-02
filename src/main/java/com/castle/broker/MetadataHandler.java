@@ -12,6 +12,13 @@ import java.util.List;
 /**
  * API key 3 — who the brokers are, who leads each partition, and which topics exist.
  *
+ * <p>The answers come from the broker's {@link ClusterTopology}: the brokers array is
+ * every node in the cluster, the controller is the configured controller, and each
+ * partition carries its leader and replica list (the leader first) from the static
+ * assignment — so a client discovers which broker leads each partition. The
+ * single-broker default topology (one node, itself the controller and every leader)
+ * produces the same body the broker always sent.
+ *
  * <p>A Metadata request names a set of topics, or sends a null array for "all of them". If a
  * named topic does not exist and the request set {@code allow_auto_topic_creation}, the broker
  * creates it on the spot; otherwise the topic comes back with error 3 (UNKNOWN_TOPIC_OR_PARTITION)
@@ -79,18 +86,24 @@ public final class MetadataHandler {
 
         ByteWriter w = new ByteWriter(256);
         Responses.throttleTime(w, version, 3);
-        w.int32(1);                                      // brokers: one — us
-        w.int32(state.nodeId());
-        w.string(state.host());
-        w.int32(state.port());
-        if (version >= 1) {
-            w.string(null);                              // rack: unset
+        // Every broker in the cluster, from the static topology — one entry for a
+        // single broker, three for a cluster. All brokers read the same config file, so
+        // any of them answers with the same list, controller and partition leadership.
+        List<ClusterTopology.Node> nodes = state.topology().nodes();
+        w.int32(nodes.size());
+        for (ClusterTopology.Node node : nodes) {
+            w.int32(node.id());
+            w.string(node.host());
+            w.int32(node.port());
+            if (version >= 1) {
+                w.string(null);                          // rack: unset
+            }
         }
         if (version >= 2) {
             w.string(state.clusterId());
         }
         if (version >= 1) {
-            w.int32(state.nodeId());                     // controller: us
+            w.int32(state.topology().controllerId());
         }
         w.int32(entries.size());
         for (TopicEntry entry : entries) {
@@ -102,14 +115,23 @@ public final class MetadataHandler {
             int partitions = entry.topic() == null ? 0 : entry.topic().partitions();
             w.int32(partitions);
             for (int p = 0; p < partitions; p++) {
+                ClusterTopology.Assignment assignment = state.topology().assignment(entry.name(), p);
                 w.int16(ErrorCode.NONE.wire());          // partition error code
                 w.int32(p);                              // partition index
-                w.int32(state.nodeId());                 // leader
+                w.int32(assignment.leader());            // leader
                 if (version >= 7) {
                     w.int32(0);                          // leader epoch
                 }
-                w.int32(1).int32(state.nodeId());        // replica nodes: [us]
-                w.int32(1).int32(state.nodeId());        // isr nodes: [us]
+                List<Integer> replicas = assignment.replicas();
+                w.int32(replicas.size());
+                for (int replica : replicas) {
+                    w.int32(replica);                    // replica nodes (leader first)
+                }
+                List<Integer> isr = assignment.isr();
+                w.int32(isr.size());
+                for (int inSync : isr) {
+                    w.int32(inSync);                     // isr nodes
+                }
                 if (version >= 5) {
                     w.int32(0);                          // offline replicas: []
                 }

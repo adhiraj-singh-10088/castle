@@ -171,6 +171,12 @@ public final class ProduceHandler {
         if (catalogTopic == null || index < 0 || index >= catalogTopic.partitions()) {
             return PartitionResult.failure(index, ErrorCode.UNKNOWN_TOPIC_OR_PARTITION);
         }
+        if (!state.topology().leads(state.nodeId(), topicName, index)) {
+            // Kafka's rule for a replicated partition: only the leader appends. A client
+            // that reached the wrong broker learns the leader from Metadata and retries
+            // there (NOT_LEADER_OR_FOLLOWER is retriable).
+            return PartitionResult.failure(index, ErrorCode.NOT_LEADER_OR_FOLLOWER);
+        }
         if (partition.unreadable()) {
             return PartitionResult.failure(index, ErrorCode.CORRUPT_MESSAGE);
         }

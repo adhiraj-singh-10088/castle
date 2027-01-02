@@ -2,6 +2,7 @@ package com.castle.broker;
 
 import com.castle.protocol.ByteReader;
 import com.castle.protocol.ByteWriter;
+import com.castle.storage.PartitionLogs;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -9,6 +10,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -155,6 +157,80 @@ class MetadataHandlerTest {
         assertEquals(2, r.arrayCount());
         assertEquals(0, r.int16());
         assertEquals("alpha", r.string());
+    }
+
+    @Test
+    @DisplayName("multi-broker: all three brokers, the controller, and per-partition leader and replica lists")
+    void multiBrokerListsAllBrokersAndReplicas() throws Exception {
+        List<ClusterTopology.Node> nodes = List.of(
+                new ClusterTopology.Node(1, "127.0.0.1", 9092),
+                new ClusterTopology.Node(2, "127.0.0.1", 9094),
+                new ClusterTopology.Node(3, "127.0.0.1", 9095));
+        Map<ClusterTopology.TopicPartition, ClusterTopology.Assignment> assignments = Map.of(
+                new ClusterTopology.TopicPartition("multi", 0), new ClusterTopology.Assignment(1, List.of(1, 2)),
+                new ClusterTopology.TopicPartition("multi", 1), new ClusterTopology.Assignment(2, List.of(2, 3)));
+        ClusterTopology topology = new ClusterTopology(nodes, 1, assignments, 1);
+
+        // Broker 2 answers — a follower for partition 0 — and still names broker 1 its leader.
+        try (BrokerState state = new BrokerState(2, "127.0.0.1", 9094, "castle-local-0001",
+                new TopicCatalog(1), new PartitionLogs(tmp), topology)) {
+            state.topics().create("multi", 2);
+
+            ByteReader r = new ByteReader(ByteBuffer.wrap(
+                    MetadataHandler.handle((short) 8, requestV8(List.of("multi"), false), state)));
+            assertEquals(0, r.int32());        // throttle_time_ms
+            assertEquals(3, r.arrayCount());   // all three brokers
+            for (int id = 1; id <= 3; id++) {
+                assertEquals(id, r.int32());
+                assertEquals("127.0.0.1", r.string());
+                int port = r.int32();
+                if (id == 1) {
+                    assertEquals(9092, port);
+                } else if (id == 2) {
+                    assertEquals(9094, port);
+                } else {
+                    assertEquals(9095, port);
+                }
+                assertNull(r.string());        // rack
+            }
+            assertEquals("castle-local-0001", r.string());
+            assertEquals(1, r.int32());        // controller: node 1
+            assertEquals(1, r.arrayCount());
+            assertEquals(0, r.int16());        // topic error
+            assertEquals("multi", r.string());
+            assertEquals(false, r.bool());     // is_internal
+            assertEquals(2, r.arrayCount());
+
+            // partition 0: leader 1, replicas [1,2], isr [1,2], offline []
+            assertEquals(0, r.int16());
+            assertEquals(0, r.int32());
+            assertEquals(1, r.int32());        // leader
+            assertEquals(0, r.int32());        // leader epoch (v7+)
+            assertEquals(2, r.arrayCount());
+            assertEquals(1, r.int32());
+            assertEquals(2, r.int32());
+            assertEquals(2, r.arrayCount());
+            assertEquals(1, r.int32());
+            assertEquals(2, r.int32());
+            assertEquals(0, r.arrayCount());
+
+            // partition 1: leader 2, replicas [2,3], isr [2,3]
+            assertEquals(0, r.int16());
+            assertEquals(1, r.int32());
+            assertEquals(2, r.int32());        // leader
+            assertEquals(0, r.int32());
+            assertEquals(2, r.arrayCount());
+            assertEquals(2, r.int32());
+            assertEquals(3, r.int32());
+            assertEquals(2, r.arrayCount());
+            assertEquals(2, r.int32());
+            assertEquals(3, r.int32());
+            assertEquals(0, r.arrayCount());
+
+            assertEquals(Integer.MIN_VALUE, r.int32());   // topic_authorized_operations
+            assertEquals(Integer.MIN_VALUE, r.int32());   // cluster_authorized_operations
+            assertEquals(0, r.remaining());
+        }
     }
 
     @Test

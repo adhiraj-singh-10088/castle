@@ -24,6 +24,7 @@ buildNumber.properties
 logs/
 log/
 data/
+cluster-data/
 kafka-logs/
 __consumer_offsets/
 *.log

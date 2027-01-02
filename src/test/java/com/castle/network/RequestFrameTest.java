@@ -1,5 +1,6 @@
 package com.castle.network;
 
+import com.castle.protocol.Header;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -8,6 +9,7 @@ import java.io.DataInputStream;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -69,6 +71,27 @@ class RequestFrameTest {
         byte[] wire = {(byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF};
         assertThrows(IOException.class,
                 () -> RequestFrame.read(new DataInputStream(new ByteArrayInputStream(wire))));
+    }
+
+    @Test
+    @DisplayName("encode builds length + v1 header + body — read and Header.parse recover exactly that")
+    void encodeRoundTrips() throws IOException {
+        Header header = new Header((short) 1, (short) 11, 42, "castle-follower-2");
+        byte[] body = {9, 8, 7};
+
+        byte[] frame = RequestFrame.encode(header, body);
+
+        assertEquals(frame.length - 4, ByteBuffer.wrap(frame, 0, 4).getInt(), "length prefix covers header + body");
+        ByteBuffer buffer = ByteBuffer.wrap(frame, 4, frame.length - 4);
+        assertEquals(header, Header.parse(buffer));
+        assertEquals(3, buffer.remaining());
+        assertEquals(9, buffer.get());
+        assertEquals(8, buffer.get());
+        assertEquals(7, buffer.get());
+
+        byte[] readBack = RequestFrame.read(new DataInputStream(new ByteArrayInputStream(frame)));
+        assertEquals(frame.length - 4, readBack.length, "read() strips the same length prefix");
+        assertEquals(header, Header.parse(ByteBuffer.wrap(readBack)));
     }
 
     /** A stream that returns at most one byte per call, like a slow socket does. */

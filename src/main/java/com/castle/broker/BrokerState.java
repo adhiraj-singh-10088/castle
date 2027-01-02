@@ -8,8 +8,9 @@ import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Identity and shared state for the single broker this process runs: who it is, what
- * topics exist, where the partition logs live, and the delayed-response watch list.
+ * Identity and shared state for the one broker this process runs: who it is, what
+ * topics exist, where the partition logs live, the static cluster topology it reads
+ * its leader/replica assignments from, and the delayed-response watch list.
  *
  * <p>Topic metadata is in memory but rebuilt from the partition directories at startup
  * ({@link TopicCatalog#rebuild}); record data is on disk, behind {@link PartitionLogs}.
@@ -24,6 +25,7 @@ public final class BrokerState implements Closeable {
     private final String clusterId;
     private final TopicCatalog topics;
     private final PartitionLogs logs;
+    private final ClusterTopology topology;
     private final OffsetStore offsets;
     private final DelayedOperations delayed = new DelayedOperations();
     private final GroupCoordinator groups = new GroupCoordinator();
@@ -31,12 +33,18 @@ public final class BrokerState implements Closeable {
 
     public BrokerState(int nodeId, String host, int port, String clusterId, TopicCatalog topics,
             PartitionLogs logs) throws IOException {
+        this(nodeId, host, port, clusterId, topics, logs, ClusterTopology.single(nodeId, host, port));
+    }
+
+    public BrokerState(int nodeId, String host, int port, String clusterId, TopicCatalog topics,
+            PartitionLogs logs, ClusterTopology topology) throws IOException {
         this.nodeId = nodeId;
         this.host = host;
         this.port = port;
         this.clusterId = clusterId;
         this.topics = topics;
         this.logs = logs;
+        this.topology = topology;
         // The offsets log is opened eagerly so startup replays and compacts it before the
         // broker answers anything — a corrupt offsets log fails the start, not a request.
         // The partition logs are already ours at this point, so a failed open closes them
@@ -83,6 +91,15 @@ public final class BrokerState implements Closeable {
 
     public PartitionLogs logs() {
         return logs;
+    }
+
+    /**
+     * The static cluster view: every broker, the controller, and who leads and
+     * replicates each partition. Single-broker state gets a one-node topology where
+     * this broker is everything; a multi-broker cluster reads it from the config file.
+     */
+    public ClusterTopology topology() {
+        return topology;
     }
 
     public DelayedOperations delayed() {

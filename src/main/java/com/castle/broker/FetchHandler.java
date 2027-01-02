@@ -54,6 +54,14 @@ import java.util.List;
  * <i>empty</i> aborted-transactions list (count 0); fetch offset above the LEO → error
  * 1 OFFSET_OUT_OF_RANGE with the same -1 fields and a null aborted list (count -1);
  * a fetch at the LEO is a normal response with an empty records field (length 0).
+ *
+ * <p>Replication (Week 7): {@code replica_id} is parsed and carried on the request.
+ * A follower fetch (replica_id ≥ 0) is the same request a consumer sends with that
+ * one field changed, and is answered from the leader's log — a broker that does not
+ * lead the partition answers NOT_LEADER_OR_FOLLOWER (6) for consumer and follower
+ * fetches alike. While HW = LEO the follower and consumer caps coincide; the
+ * W7 Sun 24 Jan row gives the follower the full log end offset and the consumer the
+ * high watermark.
  */
 public final class FetchHandler {
 
@@ -69,7 +77,8 @@ public final class FetchHandler {
     }
 
     /** The parsed request; version-dependent fields already consumed. */
-    private record FetchRequest(int maxWaitMs, int minBytes, int maxBytes, List<TopicRequest> topics) {
+    private record FetchRequest(int replicaId, int maxWaitMs, int minBytes, int maxBytes,
+            List<TopicRequest> topics) {
     }
 
     /**
@@ -124,7 +133,7 @@ public final class FetchHandler {
 
     private static FetchRequest parse(short version, ByteBuffer body) {
         ByteReader r = new ByteReader(body);
-        r.int32();                                      // replica_id — follower fetches arrive Week 7
+        int replicaId = r.int32();                      // -1 = consumer; >= 0 = follower with that broker id
         int maxWaitMs = r.int32();
         int minBytes = r.int32();
         int maxBytes = r.int32();                       // v3+: global response cap
@@ -166,7 +175,7 @@ public final class FetchHandler {
         if (version >= 11) {
             r.string();                                 // rack_id — no rack awareness yet
         }
-        return new FetchRequest(maxWaitMs, minBytes, maxBytes, topics);
+        return new FetchRequest(replicaId, maxWaitMs, minBytes, maxBytes, topics);
     }
 
     // ---- snapshot --------------------------------------------------------------------
@@ -210,6 +219,12 @@ public final class FetchHandler {
 
     private static PartitionResult fetchPartition(String topicName, PartitionRequest part, BrokerState state,
             long remainingBudget, boolean allowData) {
+        if (!state.topology().leads(state.nodeId(), topicName, part.index())) {
+            // Only the leader serves fetches — consumer and follower alike. A consumer
+            // that asked the wrong broker gets NOT_LEADER_OR_FOLLOWER and follows the
+            // leader from its Metadata.
+            return errorResult(part.index(), ErrorCode.NOT_LEADER_OR_FOLLOWER, false);
+        }
         PartitionLog log;
         long first;
         long leo;

@@ -89,8 +89,10 @@ public final class CreateTopicsHandler {
                     "Number of partitions must be larger than 0.");
         }
         if (topic.replicationFactor() != 1 && topic.replicationFactor() != -1) {
+            // Replica assignment is static (cluster.properties): with no controller there is
+            // nobody to place replicas, so CreateTopics only makes single-replica topics.
             return new Result(topic.name(), ErrorCode.INVALID_REPLICATION_FACTOR,
-                    "Replication factor must be 1 on this single-broker cluster.");
+                    "Replication factor must be 1: castle assigns replicas statically (cluster.properties).");
         }
         if (!validateOnly) {
             int partitions = topic.partitions() == -1

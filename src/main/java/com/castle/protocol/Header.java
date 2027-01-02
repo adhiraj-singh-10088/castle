@@ -42,6 +42,15 @@ public record Header(short apiKey, short apiVersion, int correlationId, String c
 
     }
 
+    /**
+     * Writes the request header in wire order, the mirror of {@link #parse}: used by
+     * the one in-repo client — the follower fetcher — so the request side and the
+     * server side share one definition of the header.
+     */
+    public ByteWriter writeTo(ByteWriter w) {
+        return w.int16(apiKey).int16(apiVersion).int32(correlationId).string(clientId);
+    }
+
     /** Human-readable form for the log line. */
     public String describe() {
         return "api_key=%d(%s) api_version=%d correlation_id=%d client_id=%s"

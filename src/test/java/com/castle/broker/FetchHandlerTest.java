@@ -14,10 +14,12 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
@@ -77,8 +79,13 @@ class FetchHandlerTest {
 
     private static ByteBuffer request(short version, int maxWaitMs, int minBytes, int maxBytes,
             int sessionId, List<TopicReq> topics) {
+        return request(version, -1, maxWaitMs, minBytes, maxBytes, sessionId, topics);
+    }
+
+    private static ByteBuffer request(short version, int replicaId, int maxWaitMs, int minBytes, int maxBytes,
+            int sessionId, List<TopicReq> topics) {
         ByteWriter w = new ByteWriter();
-        w.int32(-1);                                    // replica_id
+        w.int32(replicaId);                             // -1 consumer, >= 0 follower broker id
         w.int32(maxWaitMs);
         w.int32(minBytes);
         w.int32(maxBytes);                              // v3+
@@ -436,5 +443,67 @@ class FetchHandlerTest {
         long elapsedMs = (System.nanoTime() - start) / 1_000_000;
         assertEquals(3, resp.topics().get(0).partitions().get(0).error());
         assertTrue(elapsedMs < 1000, "an all-error fetch must not sleep for max_wait_ms, took " + elapsedMs + " ms");
+    }
+
+    // ---- replication: replica_id and leadership ----------------------------------------
+
+    @Test
+    @DisplayName("a replica fetch (replica_id set) is served the batches — a follower is a consumer with a broker id")
+    void replicaFetchIsServed() throws Exception {
+        ClusterTopology topology = new ClusterTopology(
+                List.of(new ClusterTopology.Node(1, "127.0.0.1", 9092),
+                        new ClusterTopology.Node(2, "127.0.0.1", 9094)),
+                1,
+                Map.of(new ClusterTopology.TopicPartition("repl", 0),
+                        new ClusterTopology.Assignment(2, List.of(2, 1))),
+                1);
+        try (BrokerState leader = new BrokerState(2, "127.0.0.1", 9094, "castle-cluster",
+                new TopicCatalog(1), new PartitionLogs(tmp.resolve("node-2")), topology)) {
+            leader.topics().create("repl", 1);
+            byte[] batch = TestBatches.batch(0, TS, "a", "b", "c");
+            leader.logs().getOrCreate("repl", 0).append(batch);
+
+            FetchResp resp = parse((short) 11, bytes(await(FetchHandler.handle((short) 11,
+                    request((short) 11, 1, 0, 0, MB, 0,
+                            List.of(new TopicReq("repl", List.of(new PartReq(0, 0, MB))))), leader))));
+            PartResp part = resp.topics().get(0).partitions().get(0);
+            assertEquals(0, part.error());
+            assertEquals(3L, part.highWatermark());
+            assertEquals(-1, part.preferredReadReplica(), "replica fetch: no preferred read replica");
+            assertArrayEquals(batch, part.records(), "the leader serves the follower the stored batches");
+        }
+    }
+
+    @Test
+    @DisplayName("a fetch for a partition this broker does not lead is NOT_LEADER_OR_FOLLOWER (6) — consumer or replica")
+    void nonLeaderFetchIsError6() throws Exception {
+        ClusterTopology topology = new ClusterTopology(
+                List.of(new ClusterTopology.Node(1, "127.0.0.1", 9092),
+                        new ClusterTopology.Node(2, "127.0.0.1", 9094)),
+                1,
+                Map.of(new ClusterTopology.TopicPartition("demo", 0),
+                        new ClusterTopology.Assignment(1, List.of(1, 2))),
+                1);
+        try (BrokerState follower = new BrokerState(2, "127.0.0.1", 9094, "castle-cluster",
+                new TopicCatalog(1), new PartitionLogs(tmp.resolve("node-2")), topology)) {
+            follower.topics().create("demo", 1);
+
+            for (int replicaId : new int[] {-1, 2}) {
+                FetchResp resp = parse((short) 11, bytes(await(FetchHandler.handle((short) 11,
+                        request((short) 11, replicaId, 0, 0, MB, 0,
+                                List.of(new TopicReq("demo", List.of(new PartReq(0, 0, MB))))), follower))));
+                assertEquals(0, resp.error(), "top-level error stays 0 — the partition carries the error");
+                PartResp part = resp.topics().get(0).partitions().get(0);
+                assertEquals(6, part.error(), "NOT_LEADER_OR_FOLLOWER for replica_id=" + replicaId);
+                assertEquals(-1L, part.highWatermark());
+                assertEquals(-1L, part.lastStableOffset());
+                assertEquals(-1L, part.logStartOffset());
+                assertEquals(-1, part.abortedTransactions());
+                assertEquals(-1, part.preferredReadReplica());
+                assertEquals(0, part.records().length);
+            }
+            assertFalse(Files.exists(tmp.resolve("node-2").resolve("demo-0")),
+                    "a non-leader never opens or creates the partition log");
+        }
     }
 }
